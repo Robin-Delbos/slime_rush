@@ -30,6 +30,27 @@ const f = (text: string): Change => ({ kind: 'fix', text });
 /** Du plus récent au plus ancien. */
 export const CHANGELOG: Release[] = [
   {
+    version: '0.10.0',
+    date: '2026-12-01',
+    changes: [
+      n('Pouvoirs spéciaux au choix avant la partie : Foudre en chaîne, Gel et Régénération s’achètent comme les armes, à côté de l’Explosion. Deux pouvoirs secrets se cachent dans les coffres.'),
+      n('La carte change à chaque partie.'),
+      n('Le bilan de fin de partie rappelle l’arme, le pouvoir, l’amulette, la difficulté et les boss vaincus.'),
+      n('L’amulette de la partie reste visible pendant le jeu.'),
+      c('Écran d’accueil refait : le héros, son arme et son pouvoir sont réunis ; une arme ou un pouvoir payant se regarde avant de s’acheter.'),
+      c('Un décor plus riche et plus varié (rochers, plantes, arbres), des ombres plus nettes sous les objets et un sol sans quadrillage.'),
+      c('Toutes les icônes (pièces, cœur, crâne, boutons…) sont dessinées pour le jeu, nettes et identiques sur tous les appareils.'),
+      c('Les textes n’ont plus d’ombre derrière eux, pour un rendu plus net.'),
+      c('Les cartes d’amélioration arrivent un niveau sur deux après le niveau 6 ; quand il n’y en a plus, chaque niveau ajoute 1 % de dégâts.'),
+      c('Les Gardiens sont retirés du jeu : ceux qui les avaient achetés récupèrent 400 pièces.'),
+      c('La Carabine traverse maintenant les ennemis (jusqu’à 4 au niveau maximum), porte plus loin et frappe plus fort, avec une cadence un peu plus lente.'),
+      c('La Lance devient le Trident : jusqu’à trois larges tridents en éventail, plus puissants au niveau maximum, mais qui traversent moins d’ennemis et portent moins loin.'),
+      c('L’Aura ardente fait plus de dégâts sur une zone un peu plus large, mais ne repousse plus les ennemis.'),
+      c('Les explosions des Mines sont plus petites.'),
+      c('L’Explosion demande plus de deux fois plus d’ennemis tués pour se recharger.'),
+    ],
+  },
+  {
     version: '0.9.1',
     date: '2026-11-24',
     changes: [c('Écran des amulettes : le bouton « − » d’une amulette au niveau 1 la retire, comme le bouton « Retirer ».')],

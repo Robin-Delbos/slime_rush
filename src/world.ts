@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { atmosphereFor } from './atmosphere';
+import { groundCellColor, groundTint, outsideShade } from './decor';
+import { DecorScene } from './decorscene';
 import type { Quality } from './quality';
+import { freshSeed } from './rng';
 
 /** Tirage pour le décor : volontairement indépendant de l'aléatoire de la simulation. */
 function rand(min: number, max: number): number {
@@ -63,8 +66,18 @@ export class World {
   private pointer = new THREE.Vector2();
   private ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private hit = new THREE.Vector3();
+  /** Le décor de la carte courante (voir `newMap`). */
+  private readonly decor: DecorScene;
+  /** Sol : sa géométrie (couleurs par sommet selon la graine de la carte). */
+  private groundGeometry: THREE.BufferGeometry | null = null;
 
-  constructor(canvas: HTMLCanvasElement, quality: Quality) {
+  /** Graine de la carte courante. */
+  get mapSeed(): number {
+    return this.decor.seed;
+  }
+
+  /** `mapSeed` : graine de la première carte (tirée au hasard si absente) ; `newMap` en pose une autre à chaque partie. */
+  constructor(canvas: HTMLCanvasElement, quality: Quality, mapSeed: number = freshSeed()) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: quality.antialias,
@@ -95,7 +108,11 @@ export class World {
 
     this.buildGround(quality.anisotropy);
     this.buildBorder();
-    this.buildDecor();
+    const decorMaterial = toonMaterial(0xffffff);
+    decorMaterial.vertexColors = true;
+    this.decor = new DecorScene(ARENA, quality.decorDensity, decorMaterial);
+    this.scene.add(this.decor.group);
+    this.newMap(mapSeed);
 
     window.addEventListener('resize', () => this.resize());
     this.resize();
@@ -228,7 +245,7 @@ export class World {
     const ctx = c.getContext('2d')!;
     for (let i = 0; i < CELLS; i++) {
       for (let j = 0; j < CELLS; j++) {
-        ctx.fillStyle = (i + j) % 2 === 0 ? '#5b9449' : '#538b43';
+        ctx.fillStyle = groundCellColor(i, j);
         ctx.fillRect(i * cell, j * cell, cell, cell);
       }
     }
@@ -256,43 +273,30 @@ export class World {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     // Filtrage anisotrope : sol net vu de biais, mais chaque niveau coûte de la bande passante mémoire (voir src/quality.ts).
     tex.anisotropy = anisotropy;
-    const size = 240;
+    // Le sol couvre l'arène et toute la forêt (jusqu'à ARENA + 16 = 56 du centre) ; au-delà, le brouillard cache son bord.
+    const size = 160;
     // Une texture couvre 8 cases de 3 unités, soit 24 unités de côté.
     tex.repeat.set(size / 24, size / 24);
 
     const mat = toonMaterial(0xffffff);
     mat.map = tex;
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
-    ground.rotation.x = -Math.PI / 2;
+    mat.vertexColors = true;
+    // Le sol est subdivisé (cases de 2,5 unités) : chaque sommet porte une variation de couleur à grande échelle (zones claires et
+    // sombres, clairières, plaques de terre) qui se combine à la texture et efface le motif qui se répète tous les 24 unités.
+    const cells = size / 2.5;
+    const geometry = new THREE.PlaneGeometry(size, size, cells, cells).rotateX(-Math.PI / 2);
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 3), 3));
+    this.groundGeometry = geometry;
+    const ground = new THREE.Mesh(geometry, mat);
     ground.receiveShadow = true;
     this.scene.add(ground);
   }
 
   /**
-   * Limite de l'arène : une clôture en bois, et au-delà un sol plus sombre (terrain broussailleux)
-   * qui rend le bord visible même sans les arbres derrière.
+   * Limite de l'arène : une clôture en bois. Le sol se prolonge au-delà (même texture, un peu plus sombre : voir `buildGround`).
    */
   private buildBorder(): void {
     const edge = FENCE;
-
-    // Sol extérieur : grand carré percé d'un trou aux dimensions de l'arène.
-    const outer = new THREE.Shape();
-    outer.moveTo(-150, -150);
-    outer.lineTo(150, -150);
-    outer.lineTo(150, 150);
-    outer.lineTo(-150, 150);
-    outer.closePath();
-    const hole = new THREE.Path();
-    hole.moveTo(-edge, -edge);
-    hole.lineTo(-edge, edge);
-    hole.lineTo(edge, edge);
-    hole.lineTo(edge, -edge);
-    hole.closePath();
-    outer.holes.push(hole);
-    const rough = new THREE.Mesh(new THREE.ShapeGeometry(outer).rotateX(-Math.PI / 2), toonMaterial(0x3f6a3a));
-    rough.position.y = 0.02;
-    rough.receiveShadow = true;
-    this.scene.add(rough);
 
     // Poteaux tous les 3 unités, puis deux lisses par côté.
     const wood = toonMaterial(0x8b5a2b);
@@ -313,6 +317,7 @@ export class World {
       }
     }
     posts.count = n;
+    // L'ombre de la clôture est la seule ombre réelle du décor (avec celle du héros) : elle ne se voit que près de lui.
     posts.castShadow = true;
     posts.frustumCulled = false;
     this.scene.add(posts);
@@ -333,136 +338,34 @@ export class World {
     }
   }
 
-  private buildDecor(): void {
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const p = new THREE.Vector3();
-    const s = new THREE.Vector3();
-    const up = new THREE.Vector3(0, 1, 0);
+  /**
+   * Nouvelle carte : remplace tout le décor du sol (rochers, plantes, bois, forêt et ombres de contact) par celui de la
+   * graine donnée, et déplace les zones claires, sombres et les plaques de terre du sol. L'ancienne carte est libérée. À appeler au
+   * lancement d'une partie. Le décor est purement décoratif : rien ne bloque ni ne ralentit personne.
+   */
+  newMap(seed: number): void {
+    this.decor.rebuild(seed);
+    this.tintGround(this.decor.seed);
+  }
 
-    // Forêt : anneau d'arbres qui matérialise la limite de l'arène.
-    const TREES = 320;
-    const trunkGeo = new THREE.CylinderGeometry(0.25, 0.38, 1.4, 7).translate(0, 0.7, 0);
-    const leafGeo = new THREE.ConeGeometry(1.5, 3, 8).translate(0, 2.7, 0);
-    const trunks = new THREE.InstancedMesh(trunkGeo, toonMaterial(0x9b6a3c), TREES);
-    const leaves = new THREE.InstancedMesh(leafGeo, toonMaterial(0x2fa35a), TREES);
-    const leafColor = new THREE.Color();
-    for (let i = 0; i < TREES; i++) {
-      // Point aléatoire dans la bande située juste autour du carré jouable.
-      const band = rand(ARENA + 2, ARENA + 16);
-      const t = rand(-band, band);
-      const side = Math.floor(Math.random() * 4);
-      const x = side === 0 ? band : side === 1 ? -band : t;
-      const z = side === 2 ? band : side === 3 ? -band : t;
-      const scale = rand(0.8, 1.6);
-      p.set(x, 0, z);
-      q.setFromAxisAngle(up, rand(0, Math.PI * 2));
-      s.setScalar(scale);
-      m.compose(p, q, s);
-      trunks.setMatrixAt(i, m);
-      leaves.setMatrixAt(i, m);
-      leaves.setColorAt(i, leafColor.setHSL(rand(0.36, 0.43), 0.6, rand(0.32, 0.42)));
+  /**
+   * Couleurs de sommets du sol : variation à grande échelle selon la graine de la carte (zones claires et sombres, clairières,
+   * plaques de terre), qui se combine à la texture et efface le motif qui se répète tous les 24 unités ; au-delà de la clôture,
+   * le même sol un peu plus sombre (la limite de l'arène reste lisible).
+   */
+  private tintGround(seed: number): void {
+    const geometry = this.groundGeometry;
+    if (!geometry) return;
+    const position = geometry.getAttribute('position');
+    const color = geometry.getAttribute('color') as THREE.BufferAttribute;
+    // Le sol est subdivisé (cases de 2,5 unités) : le calcul porte sur environ 4 200 sommets, négligeable.
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i);
+      const z = position.getZ(i);
+      const shade = outsideShade(x, z, FENCE);
+      const tint = groundTint(x, z, seed);
+      color.setXYZ(i, tint[0] * shade, tint[1] * shade, tint[2] * shade);
     }
-    trunks.castShadow = leaves.castShadow = true;
-    trunks.frustumCulled = leaves.frustumCulled = false;
-    this.scene.add(trunks, leaves);
-
-    // Touffes d'herbe et cailloux : purement décoratifs, donnent un repère de mouvement.
-    // Le décor reste dans les verts et les gris pour que tout objet coloré au sol
-    // (gemme, pièce) soit immédiatement identifiable comme quelque chose à ramasser.
-    const TUFTS = 500;
-    const tufts = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(0.13, 0.42, 4).translate(0, 0.21, 0),
-      toonMaterial(0xffffff),
-      TUFTS,
-    );
-    const tuftColor = new THREE.Color();
-    for (let i = 0; i < TUFTS; i++) {
-      p.set(rand(-ARENA, ARENA), 0, rand(-ARENA, ARENA));
-      q.setFromAxisAngle(up, rand(0, Math.PI * 2));
-      s.set(rand(0.8, 1.5), rand(0.6, 1.4), rand(0.8, 1.5));
-      m.compose(p, q, s);
-      tufts.setMatrixAt(i, m);
-      tufts.setColorAt(i, tuftColor.setHSL(rand(0.27, 0.33), 0.6, rand(0.36, 0.46)));
-    }
-    tufts.frustumCulled = false;
-    this.scene.add(tufts);
-
-    const ROCKS = 70;
-    const rocks = new THREE.InstancedMesh(
-      new THREE.DodecahedronGeometry(0.5, 0),
-      toonMaterial(0xa9b2c3),
-      ROCKS,
-    );
-    for (let i = 0; i < ROCKS; i++) {
-      const scale = rand(0.3, 0.7);
-      p.set(rand(-ARENA, ARENA), scale * 0.15, rand(-ARENA, ARENA));
-      // Pas de caillou sur le point de départ du joueur.
-      if (Math.hypot(p.x, p.z) < 4) p.x += 8;
-      q.setFromAxisAngle(up, rand(0, Math.PI * 2));
-      s.set(scale, scale * 0.6, scale);
-      m.compose(p, q, s);
-      rocks.setMatrixAt(i, m);
-    }
-    rocks.castShadow = rocks.receiveShadow = true;
-    rocks.frustumCulled = false;
-    this.scene.add(rocks);
-
-    // Plus de décor, toujours dans les verts, les gris et les bruns (les fleurs sont crème, discrètes) :
-    // rien de bleu, de rose ou de jaune vif qui pourrait se confondre avec une gemme ou une pièce.
-    const spot = (minRadius = 4.5) => {
-      for (;;) {
-        const x = rand(-ARENA + 1, ARENA - 1);
-        const z = rand(-ARENA + 1, ARENA - 1);
-        if (Math.hypot(x, z) >= minRadius) return { x, z };
-      }
-    };
-
-    const BUSHES = 48;
-    const bushes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.85, 0).translate(0, 0.55, 0), toonMaterial(0xffffff), BUSHES);
-    const bushColor = new THREE.Color();
-    for (let i = 0; i < BUSHES; i++) {
-      const { x, z } = spot();
-      const scale = rand(0.7, 1.35);
-      p.set(x, 0, z);
-      q.setFromAxisAngle(up, rand(0, Math.PI * 2));
-      s.set(scale * rand(1, 1.3), scale * rand(0.7, 0.95), scale);
-      bushes.setMatrixAt(i, m.compose(p, q, s));
-      bushes.setColorAt(i, bushColor.setHSL(rand(0.28, 0.36), 0.5, rand(0.22, 0.3)));
-    }
-    bushes.castShadow = bushes.receiveShadow = true;
-    bushes.frustumCulled = false;
-    this.scene.add(bushes);
-
-    const STUMPS = 26;
-    const stumps = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.38, 0.48, 0.55, 9).translate(0, 0.275, 0), toonMaterial(0x7d522b), STUMPS);
-    const stumpTops = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 9).translate(0, 0.56, 0), toonMaterial(0xc9a06a), STUMPS);
-    for (let i = 0; i < STUMPS; i++) {
-      const { x, z } = spot();
-      const scale = rand(0.8, 1.4);
-      p.set(x, 0, z);
-      q.setFromAxisAngle(up, rand(0, Math.PI * 2));
-      s.set(scale, scale * rand(0.8, 1.2), scale);
-      m.compose(p, q, s);
-      stumps.setMatrixAt(i, m);
-      stumpTops.setMatrixAt(i, m);
-    }
-    stumps.castShadow = stumps.receiveShadow = true;
-    stumps.frustumCulled = stumpTops.frustumCulled = false;
-    this.scene.add(stumps, stumpTops);
-
-    const CLUSTERS = 80;
-    const flowers = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.09, 0), toonMaterial(0xf1ecd8), CLUSTERS * 3);
-    for (let i = 0; i < CLUSTERS; i++) {
-      const { x, z } = spot(3);
-      for (let k = 0; k < 3; k++) {
-        p.set(x + rand(-0.35, 0.35), rand(0.16, 0.3), z + rand(-0.35, 0.35));
-        q.identity();
-        s.setScalar(rand(0.8, 1.3));
-        flowers.setMatrixAt(i * 3 + k, m.compose(p, q, s));
-      }
-    }
-    flowers.frustumCulled = false;
-    this.scene.add(flowers);
+    color.needsUpdate = true;
   }
 }

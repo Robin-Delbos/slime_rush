@@ -2,6 +2,7 @@ import { AMULETS, AMULET_MAX_LEVEL, amuletOf, applyAmulet } from './amulets';
 import { CATEGORIES, COSMETICS, defaultOwned, defaultStyle, type CosmeticCategory, type CosmeticOwned, type CosmeticStyle } from './cosmetics';
 import type { EnemyMods } from './enemies';
 import { baseStats, type Stats } from './player';
+import { DEFAULT_SPECIAL, SPECIALS, specialDef, type SpecialDef } from './specialData';
 import { DEFAULT_WEAPON, WEAPONS, weaponDef, type WeaponDef } from './weaponData';
 
 /** Progression conservée d'une partie à l'autre (dans le stockage local du navigateur). */
@@ -19,6 +20,9 @@ export interface SaveData {
   /** Armes débloquées et arme de départ choisie. */
   weapons: string[];
   weapon: string;
+  /** Pouvoirs spéciaux débloqués (Explosion d'office) et pouvoir choisi. */
+  specials: string[];
+  special: string;
   /** Identifiant de la difficulté choisie. */
   difficulty: string;
   /** Niveau 100 atteint : pour chaque arme, les difficultés avec lesquelles c'est arrivé (badge au menu). */
@@ -63,13 +67,13 @@ export const SHOP_GROWTH = 1.6;
 
 /** Améliorations permanentes. Pour en ajouter une, ajouter une entrée à cette liste. */
 export const SHOP_ITEMS: ShopItem[] = [
-  { id: 'vitality', icon: '❤️', name: 'Vitalité', desc: '+10 PV max par niveau', max: 10, baseCost: 20, growth: 1.8, apply: (s, l) => (s.maxHp += 10 * l) },
-  { id: 'power', icon: '💥', name: 'Puissance', desc: '+6 % de dégâts par niveau', max: 10, baseCost: 25, growth: 1.8, apply: (s, l) => (s.damage *= 1 + 0.06 * l) },
-  { id: 'haste', icon: '⚡', name: 'Célérité', desc: 'Armes 4 % plus rapides par niveau', max: 8, baseCost: 25, apply: (s, l) => (s.cooldown *= 0.96 ** l) },
-  { id: 'swift', icon: '👟', name: 'Agilité', desc: '+3 % de vitesse par niveau', max: 5, baseCost: 30, apply: (s, l) => (s.speed *= 1 + 0.03 * l) },
-  { id: 'magnet', icon: '🧲', name: 'Magnétisme', desc: '+12 % de portée de ramassage par niveau', max: 5, baseCost: 20, apply: (s, l) => (s.magnet *= 1 + 0.12 * l) },
-  { id: 'greed', icon: '🪙', name: 'Avidité', desc: "+10 % d'or par niveau", max: 5, baseCost: 40, apply: (s, l) => (s.goldMult *= 1 + 0.1 * l) },
-  { id: 'wisdom', icon: '📘', name: 'Sagesse', desc: "+6 % d'XP par niveau", max: 5, baseCost: 40, apply: (s, l) => (s.xpMult *= 1 + 0.06 * l) },
+  { id: 'vitality', icon: '{heart}', name: 'Vitalité', desc: '+10 PV max par niveau', max: 10, baseCost: 20, growth: 1.8, apply: (s, l) => (s.maxHp += 10 * l) },
+  { id: 'power', icon: '{burst}', name: 'Puissance', desc: '+6 % de dégâts par niveau', max: 10, baseCost: 25, growth: 1.8, apply: (s, l) => (s.damage *= 1 + 0.06 * l) },
+  { id: 'haste', icon: '{bolt}', name: 'Célérité', desc: 'Armes 4 % plus rapides par niveau', max: 8, baseCost: 25, apply: (s, l) => (s.cooldown *= 0.96 ** l) },
+  { id: 'swift', icon: '{boots}', name: 'Agilité', desc: '+3 % de vitesse par niveau', max: 5, baseCost: 30, apply: (s, l) => (s.speed *= 1 + 0.03 * l) },
+  { id: 'magnet', icon: '{magnet}', name: 'Magnétisme', desc: '+12 % de portée de ramassage par niveau', max: 5, baseCost: 20, apply: (s, l) => (s.magnet *= 1 + 0.12 * l) },
+  { id: 'greed', icon: '{ingots}', name: 'Avidité', desc: "+10 % d'or par niveau", max: 5, baseCost: 40, apply: (s, l) => (s.goldMult *= 1 + 0.1 * l) },
+  { id: 'wisdom', icon: '{book}', name: 'Sagesse', desc: "+6 % d'XP par niveau", max: 5, baseCost: 40, apply: (s, l) => (s.xpMult *= 1 + 0.06 * l) },
 ];
 
 /** Apparence du héros : aucun effet sur le jeu. */
@@ -101,6 +105,9 @@ export const CHARACTERS: Character[] = [
 /** Anciens identifiants de héros (renommés) : une sauvegarde qui les contient est mise à jour. */
 const RENAMED_CHARACTERS: Record<string, string> = { capuche: 'sam', aventuriere: 'anne' };
 
+/** Armes retirées du jeu : leur prix est rendu à ceux qui les avaient achetées. */
+const REMOVED_WEAPONS: Record<string, number> = { orbs: 400 };
+
 export interface Difficulty {
   id: string;
   icon: string;
@@ -113,10 +120,10 @@ export interface Difficulty {
 
 /** Du plus doux au plus dur : plus c'est dur, plus l'or rapporté est élevé. */
 export const DIFFICULTIES: Difficulty[] = [
-  { id: 'easy', icon: '🌱', name: 'Facile', enemies: { count: 0.8, hp: 0.8, damage: 0.7 }, gold: 0.6 },
-  { id: 'normal', icon: '⚔️', name: 'Normal', enemies: { count: 1, hp: 1, damage: 1 }, gold: 1 },
-  { id: 'hard', icon: '🔥', name: 'Difficile', enemies: { count: 1.25, hp: 1.3, damage: 1.4 }, gold: 1.5 },
-  { id: 'extreme', icon: '💀', name: 'Extrême', enemies: { count: 1.5, hp: 1.7, damage: 1.8 }, gold: 2.2 },
+  { id: 'easy', icon: '{seedling}', name: 'Facile', enemies: { count: 0.8, hp: 0.8, damage: 0.7 }, gold: 0.6 },
+  { id: 'normal', icon: '{swords}', name: 'Normal', enemies: { count: 1, hp: 1, damage: 1 }, gold: 1 },
+  { id: 'hard', icon: '{flame}', name: 'Difficile', enemies: { count: 1.25, hp: 1.3, damage: 1.4 }, gold: 1.5 },
+  { id: 'extreme', icon: '{scythe}', name: 'Extrême', enemies: { count: 1.5, hp: 1.7, damage: 1.8 }, gold: 2.2 },
 ];
 
 export const DEFAULT_DIFFICULTY = 'normal';
@@ -131,6 +138,8 @@ export function defaultSave(): SaveData {
     selected: 'ombre',
     weapons: [DEFAULT_WEAPON],
     weapon: DEFAULT_WEAPON,
+    specials: [DEFAULT_SPECIAL],
+    special: DEFAULT_SPECIAL,
     difficulty: DEFAULT_DIFFICULTY,
     legend: {},
     amulets: {},
@@ -196,8 +205,19 @@ function sanitizeSave(raw: unknown): SaveData {
     for (const w of WEAPONS) {
       if (data.weapons.includes(w.id) && !save.weapons.includes(w.id)) save.weapons.push(w.id);
     }
+    // L'identifiant d'une arme retirée n'est pas repris : le remboursement ne se répète donc pas.
+    for (const [id, price] of Object.entries(REMOVED_WEAPONS)) {
+      if (data.weapons.includes(id)) save.gold += price;
+    }
   }
   if (typeof data.weapon === 'string' && save.weapons.includes(data.weapon)) save.weapon = data.weapon;
+  // Pouvoirs spéciaux : seuls les identifiants connus sont gardés (Explosion est toujours là) ; le pouvoir choisi doit être possédé.
+  if (Array.isArray(data.specials)) {
+    for (const s of SPECIALS) {
+      if (data.specials.includes(s.id) && !save.specials.includes(s.id)) save.specials.push(s.id);
+    }
+  }
+  if (typeof data.special === 'string' && save.specials.includes(data.special)) save.special = data.special;
   // Une ancienne sauvegarde (liste d'armes sans difficulté) est ignorée : seul le format par difficulté est lu.
   if (data.legend && typeof data.legend === 'object' && !Array.isArray(data.legend)) {
     for (const w of WEAPONS) {
@@ -371,6 +391,25 @@ export function chooseWeapon(save: SaveData, id: string): 'selected' | 'bought' 
   save.weapons.push(id);
   save.weapon = id;
   return 'bought';
+}
+
+/** Sélectionne un pouvoir spécial, en le débloquant d'abord (contre de l'or) s'il est verrouillé. Un pouvoir de coffre ne s'achète pas. */
+export function chooseSpecial(save: SaveData, id: string): 'selected' | 'bought' | 'denied' {
+  const special = specialDef(id);
+  if (!special) return 'denied';
+  if (save.specials.includes(id)) {
+    save.special = id;
+    return 'selected';
+  }
+  if (special.chest || save.gold < special.cost) return 'denied';
+  save.gold -= special.cost;
+  save.specials.push(id);
+  save.special = id;
+  return 'bought';
+}
+
+export function selectedSpecial(save: SaveData): SpecialDef {
+  return specialDef(save.special) ?? specialDef(DEFAULT_SPECIAL)!;
 }
 
 export function selectedWeapon(save: SaveData): WeaponDef {

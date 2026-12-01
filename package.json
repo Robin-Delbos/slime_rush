@@ -2,7 +2,7 @@
   "name": "slime-rush",
   "private": true,
   "license": "UNLICENSED",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,6 +16,7 @@
     "test:e2e:texts": "vite build && node tests/e2e/run.mjs --only=texts",
     "test:e2e:fit": "vite build && node tests/e2e/run.mjs --only=fit",
     "test:e2e:platforms": "vite build && node tests/e2e/run.mjs --only=platforms",
+    "test:e2e:decor": "vite build && node tests/e2e/run.mjs --only=decor",
     "test:all": "tsc --noEmit && vitest run && npm run test:e2e"
   },
   "dependencies": {

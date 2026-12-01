@@ -49,6 +49,13 @@ describe('index spatial des armes : même réponse qu’un parcours complet', ()
     }
   });
 
+  it('un index neuf, jamais rangé, répond « personne » au lieu de boucler (une Ruée avant la première image)', () => {
+    const index = new SpatialIndex(MAX_RADIUS, HALF, MAX_ENEMIES);
+    expect(query(index, 0, 0, 5)).toEqual([]);
+    index.rebuild([]);
+    expect(query(index, 0, 0, 5)).toEqual([]);
+  });
+
   it('il ne renvoie qu’une petite partie de la liste pour une recherche proche (c’est tout l’intérêt)', () => {
     const list = scene(300, 80, 3);
     const index = new SpatialIndex(MAX_RADIUS, HALF, MAX_ENEMIES);
@@ -163,7 +170,7 @@ describe('armes : le résultat d’une partie est exactement celui du parcours c
     seedRandom(seed);
     const run = makeRun();
     run.player.invincible = true;
-    for (const id of ['rifle', 'spear', 'orbs', 'aura', 'mines']) for (let level = 0; level < 3; level++) run.weapons.levelUp(id);
+    for (const id of ['rifle', 'spear', 'aura', 'mines']) for (let level = 0; level < 3; level++) run.weapons.levelUp(id);
     for (let i = 0; i < 160; i++) run.enemies.spawn(100, 0, 0);
     if (brute) {
       run.enemies.nearby = function (this: typeof run.enemies): number {
@@ -192,6 +199,7 @@ describe('armes : le résultat d’une partie est exactement celui du parcours c
 
   it('les armes passent par l’index (et non plus par un parcours de toute la liste)', () => {
     expect(weaponsSource).toContain('enemies.reindex()');
-    expect(weaponsSource.match(/enemies\.nearby\(/g)?.length).toBeGreaterThanOrEqual(5);
+    // Tirs, aura, déclenchement et explosion des mines.
+    expect(weaponsSource.match(/enemies\.nearby\(/g)?.length).toBeGreaterThanOrEqual(4);
   });
 });

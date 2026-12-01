@@ -17,7 +17,6 @@ Ce qui n'a pas été créé par l'auteur reste soumis à la licence de son propr
 et n'est pas couvert par la mention ci-dessus :
 
   - modèles 3D de Quaternius (public/models) : CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
-  - icônes Twemoji (public/emoji) : CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
   - three.js (dépendance npm) : licence MIT, voir node_modules/three/LICENSE
 
 Le détail figure dans le README (section « Crédits ») et dans l'écran « Crédits et

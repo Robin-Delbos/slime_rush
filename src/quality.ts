@@ -24,6 +24,8 @@ export interface Quality {
   shadowMapSize: number;
   /** Filtrage anisotrope du sol (netteté vue de biais, au prix de la bande passante mémoire). */
   anisotropy: number;
+  /** Part du décor du sol conservée (rochers, plantes, bois, arbres), de 0 à 1 : tous les types restent, en moins grand nombre. */
+  decorDensity: number;
 }
 
 export interface DeviceInfo {
@@ -53,6 +55,8 @@ export function qualityFor(device: DeviceInfo): Quality {
     shadowMapSize: device.mobile ? 1024 : 2048,
     // Le sol est un damier doux : peu de détail à préserver de biais.
     anisotropy: device.mobile ? 2 : 4,
+    // Sur téléphone, 60 % du décor : de quoi garder le même caractère pour moins de triangles à traiter.
+    decorDensity: device.mobile ? 0.6 : 1,
   };
 }
 

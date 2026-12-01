@@ -3,9 +3,14 @@ import { BOSS_TYPES, Enemies, NO_MODS, type Enemy, type EnemyMods, type EnemyVis
 import { Pickups, type PickupKind } from './pickups';
 import { Player, baseStats, type MoveInput, type Stats } from './player';
 import { rand, random } from './rng';
-import { rollUpgrades, WEAPON_PREFIX, type Upgrade } from './upgrades';
+import { DEFAULT_SPECIAL, specialDef, type SpecialDef } from './specialData';
+import { Dash, SPECIAL_COST, SPECIAL_DAMAGE, SPECIAL_RADIUS, castSpecialEffect, type SpecialCast } from './specials';
+import { hasUpgradesLeft, rollUpgrades, WEAPON_PREFIX, type Upgrade } from './upgrades';
 import { DEFAULT_WEAPON } from './weaponData';
 import { Weapons, type WeaponStyle } from './weapons';
+
+// Les valeurs de l'Explosion (le pouvoir de départ) restent exportées d'ici : les tests et le reste du jeu s'y réfèrent.
+export { SPECIAL_COST, SPECIAL_DAMAGE, SPECIAL_RADIUS };
 
 /** Signaux émis par la simulation ; l'affichage s'en sert pour les sons et les effets. */
 export interface RunEvents {
@@ -20,7 +25,8 @@ export interface RunEvents {
   onGameOver?(): void;
   /** La jauge d'attaque spéciale vient de se remplir. */
   onSpecialReady?(): void;
-  onSpecial?(x: number, z: number, radius: number): void;
+  /** Un pouvoir spécial vient d'être déclenché. */
+  onSpecial?(cast: SpecialCast): void;
   /** Une vague de boss commence : numéro de la vague et nombre de boss prévus. */
   onBossWave?(wave: number, count: number): void;
   onBossSpawn?(e: Enemy): void;
@@ -35,12 +41,16 @@ export interface RunEvents {
   onLegend?(): void;
   /** Les 60 secondes du mode Légende sont écoulées. */
   onLegendEnd?(): void;
+  /** Un niveau sans carte vient de donner un bonus de dégâts (en pourcentage des dégâts de base). */
+  onLevelBonus?(percent: number): void;
 }
 
 /** Réglages d'une partie, en plus des caractéristiques de départ du héros. */
 export interface RunSetup {
   /** Arme choisie : la seule de la partie. */
   weapon?: string;
+  /** Pouvoir spécial choisi (Explosion par défaut). */
+  special?: string;
   /** Difficulté des ennemis. */
   mods?: EnemyMods;
   /** Apparence des projectiles et de leur traînée. */
@@ -73,12 +83,22 @@ export const LEGEND_BOOST = { damage: 10, cooldown: 1 / 3, speed: 1.3, magnet: 6
 /** Part des PV max rendue à chaque passage de niveau (dès le premier). */
 export const LEVEL_HEAL = 0.1;
 
-/** Rayon de l'explosion de l'attaque spéciale. */
-export const SPECIAL_RADIUS = 5;
-/** Dégâts de l'attaque spéciale, en multiple des dégâts d'un tir. */
-export const SPECIAL_DAMAGE = 8;
-/** Points d'XP d'ennemis à tuer pour remplir la jauge (un slime vaut 1, un orc 6). */
-export const SPECIAL_COST = 30;
+/**
+ * Rythme des cartes d'amélioration : une carte à chaque niveau jusqu'au niveau 6 (le début de partie ne change pas), puis aux
+ * niveaux pairs seulement. Les autres niveaux ne rendent que des PV. Avec les 27 cartes du jeu, elles sont épuisées au niveau 50.
+ */
+export const CARD_EVERY_LEVEL_UNTIL = 6;
+export const CARD_EVERY = 2;
+/** Une fois les cartes épuisées, chaque niveau ajoute ce bonus aux dégâts de base (additif : +1 % par niveau). */
+export const LEVEL_BONUS_DAMAGE = 0.01;
+
+/** Le niveau atteint propose-t-il une carte (s'il en reste) ? */
+export function offersCard(level: number): boolean {
+  return level <= CARD_EVERY_LEVEL_UNTIL || level % CARD_EVERY === 0;
+}
+
+/** Aucun mouvement voulu (le héros est emporté par sa Ruée). */
+const NO_MOVE: MoveInput = { x: 0, y: 0 };
 
 /** XP nécessaire pour passer du niveau `level` au suivant. */
 export function xpForLevel(level: number): number {
@@ -98,6 +118,8 @@ export class Run {
 
   time = 0;
   kills = 0;
+  /** Boss tués (déjà compris dans `kills`). */
+  bossKills = 0;
   level = 1;
   xp = 0;
   gold = 0;
@@ -105,12 +127,17 @@ export class Run {
   pendingChoices: Upgrade[] | null = null;
   /** Jauge d'attaque spéciale, de 0 à 1. */
   charge = 0;
+  /** Pouvoir spécial de la partie (sa jauge, sa visée et son effet) et la Ruée en cours, s'il y en a une. */
+  special: SpecialDef = specialDef(DEFAULT_SPECIAL)!;
+  readonly dash = new Dash();
   /** Numéro de la dernière vague de boss lancée (0 = aucune). */
   bossWave = 0;
   /** Temps restant du mode Légende (0 = inactif). */
   legendTime = 0;
   /** Vrai dès que le niveau 100 a été atteint dans cette partie. */
   legendReached = false;
+  /** Niveaux ayant donné le bonus de dégâts (cartes épuisées) : les dégâts valent 1 + 0,01 × ce nombre fois leur valeur sans bonus. */
+  levelBonus = 0;
   /** Niveau et temps de départ de la partie (1 et 0, sauf en mode dev). */
   startLevel = 1;
   startTime = 0;
@@ -160,6 +187,7 @@ export class Run {
     if (this.weapons.levelUp(weapon) > 0) this.upgradeLevels.set(WEAPON_PREFIX + weapon, 1);
     this.time = 0;
     this.kills = 0;
+    this.bossKills = 0;
     this.level = 1;
     this.xp = 0;
     this.gold = 0;
@@ -168,9 +196,12 @@ export class Run {
     this.hurtCooldown = 0;
     this.charge = 0;
     this.chargeLocked = false;
+    this.special = specialDef(setup.special ?? DEFAULT_SPECIAL) ?? specialDef(DEFAULT_SPECIAL)!;
+    this.dash.reset();
     this.bossWave = 0;
     this.legendTime = 0;
     this.legendReached = false;
+    this.levelBonus = 0;
     this.nextBossAt = BOSS_INTERVAL;
     this.bossQueue = 0;
     this.bossTimer = 0;
@@ -202,18 +233,30 @@ export class Run {
     this.nextBossAt = (this.bossWave + 1) * BOSS_INTERVAL;
     if (level > 1) {
       this.level = level;
-      if (setup.autoUpgrades) this.grantUpgrades(level - 1);
+      if (setup.autoUpgrades) this.grantUpgrades(level);
       this.player.hp = this.player.stats.maxHp;
     }
   }
 
-  /** Donne `count` améliorations tirées au hasard parmi celles qui seraient proposées, comme un joueur qui choisirait au hasard. */
-  private grantUpgrades(count: number): void {
-    for (let i = 0; i < count; i++) {
-      const picks = rollUpgrades(this.upgradeLevels, 3);
-      if (picks.length === 0) return;
-      this.applyUpgrade(picks[Math.floor(random() * picks.length)]);
+  /**
+   * Donne ce qu'un joueur aurait reçu en montant jusqu'au niveau `toLevel` : une carte tirée au hasard parmi celles qui seraient
+   * proposées aux niveaux qui en offrent (comme un joueur qui choisirait au hasard), et le bonus de dégâts aux niveaux où les
+   * cartes sont épuisées.
+   */
+  private grantUpgrades(toLevel: number): void {
+    for (let level = 2; level <= toLevel; level++) {
+      const picks = offersCard(level) ? rollUpgrades(this.upgradeLevels, 3) : [];
+      if (picks.length > 0) this.applyUpgrade(picks[Math.floor(random() * picks.length)]);
+      else if (!hasUpgradesLeft(this.upgradeLevels)) this.giveLevelBonus(false);
     }
+  }
+
+  /** Un niveau sans carte parce qu'il n'y a plus rien à améliorer : +1 % de dégâts de base, additif. */
+  private giveLevelBonus(announce: boolean): void {
+    const before = 1 + LEVEL_BONUS_DAMAGE * this.levelBonus;
+    this.levelBonus++;
+    this.player.stats.damage *= (1 + LEVEL_BONUS_DAMAGE * this.levelBonus) / before;
+    if (announce) this.events.onLevelBonus?.(LEVEL_BONUS_DAMAGE * 100);
   }
 
   get specialReady(): boolean {
@@ -221,25 +264,15 @@ export class Run {
   }
 
   /**
-   * Déclenche l'attaque spéciale au point visé : explosion qui blesse et repousse
-   * tous les ennemis dans le rayon. Renvoie false si la jauge n'est pas pleine.
+   * Déclenche le pouvoir spécial choisi au point visé (sans effet de visée pour la Régénération). Les ennemis qu'il
+   * tue ne rechargent pas la jauge. Renvoie false si la jauge n'est pas pleine.
    */
   castSpecial(x: number, z: number): boolean {
-    if (this.over || this.pendingChoices || !this.specialReady) return false;
+    if (this.over || this.pendingChoices || !this.specialReady || this.dash.active) return false;
     this.charge = 0;
     this.chargeLocked = true;
-    const damage = this.player.stats.damage * SPECIAL_DAMAGE;
-    // Copie de la liste : les callbacks de hit ne doivent pas perturber le parcours.
-    for (const e of [...this.enemies.list]) {
-      const dx = e.x - x;
-      const dz = e.z - z;
-      const d = Math.hypot(dx, dz);
-      if (d > SPECIAL_RADIUS + e.radius) continue;
-      // Recul vers l'extérieur de l'explosion, plus fort que celui d'un tir.
-      const push = d > 0.001 ? 4 / d : 0;
-      this.enemies.hit(e, damage, dx * push, dz * push);
-    }
-    this.events.onSpecial?.(x, z, SPECIAL_RADIUS);
+    const cast = castSpecialEffect(this.special, this.player, this.enemies, this.dash, x, z);
+    this.events.onSpecial?.(cast);
     return true;
   }
 
@@ -253,20 +286,28 @@ export class Run {
       if (this.legendTime <= 0) this.endLegend();
     }
 
-    player.update(dt, move);
+    // Pendant la Ruée, le héros file tout droit : le joystick est ignoré, et ce que la ruée tue ne recharge pas la jauge.
+    const dashing = this.dash.active;
+    player.update(dt, dashing ? NO_MOVE : move);
+    if (dashing) {
+      this.dash.step(dt, player, this.enemies);
+      this.chargeLocked = true;
+    }
     this.updateBosses(dt);
     this.enemies.update(dt, this.time, player);
     this.weapons.update(dt, this.time, player, this.enemies);
     this.enemies.sweepDead((e) => {
       this.kills++;
-      if (e.boss) this.dropBossLoot(e);
-      else {
+      if (e.boss) {
+        this.bossKills++;
+        this.dropBossLoot(e);
+      } else {
         this.pickups.spawn('xp', e.x, e.z, e.type.xp);
         if (random() < e.type.coinChance) this.pickups.spawn('gold', e.x, e.z, e.type.coinValue);
       }
       this.events.onEnemyKilled?.(e);
       if (!this.chargeLocked && !this.specialReady) {
-        this.charge = Math.min(1, this.charge + e.type.xp / SPECIAL_COST);
+        this.charge = Math.min(1, this.charge + e.type.xp / this.special.charge);
         if (this.specialReady) this.events.onSpecialReady?.();
       }
     });
@@ -295,13 +336,17 @@ export class Run {
       this.events.onLevelUp?.(this.level);
       // Chaque niveau rend un peu de vie, même quand il n'y a plus rien à améliorer.
       player.heal(player.stats.maxHp * LEVEL_HEAL);
-      const picks = rollUpgrades(this.upgradeLevels, 3);
+      // Une carte seulement aux niveaux qui en offrent (voir `offersCard`), et s'il reste quelque chose à améliorer.
+      const picks = offersCard(this.level) ? rollUpgrades(this.upgradeLevels, 3) : [];
       if (this.level === LEGEND_LEVEL && !this.legendReached) {
         // Niveau 100 : pas de cartes, le mode Légende commence.
         this.startLegend();
       } else if (picks.length > 0) {
-        // S'il ne reste plus rien à améliorer, le niveau ne propose pas de carte (le soin suffit).
         this.pendingChoices = picks;
+      } else if (!hasUpgradesLeft(this.upgradeLevels)) {
+        // Plus rien à améliorer : le soin est complété par un petit bonus de dégâts. Tant qu'il reste des cartes, un niveau sans
+        // carte (impair) ne donne que le soin.
+        this.giveLevelBonus(true);
       }
     }
   }

@@ -45,9 +45,10 @@ export class Player {
   moving = false;
   /** Insensible aux dégâts (mode Légende). */
   invincible = false;
+  /** Temps restant (secondes) d'invulnérabilité passagère : la Ruée la pose, `update` la fait baisser. */
+  shield = 0;
   /** Passe à true quand le joueur vient d'être touché (lu puis remis à false par la partie). */
   hurt = false;
-
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
   }
@@ -65,13 +66,14 @@ export class Player {
     this.hp = this.stats.maxHp;
     this.hurt = false;
     this.invincible = false;
+    this.shield = 0;
     this.moving = false;
     this.group.position.set(0, 0, 0);
     this.group.rotation.y = 0;
   }
 
   takeDamage(amount: number): void {
-    if (this.invincible) return;
+    if (this.invincible || this.shield > 0) return;
     this.hp = Math.max(0, this.hp - amount);
     this.hurt = true;
   }
@@ -83,6 +85,7 @@ export class Player {
   update(dt: number, move: MoveInput): void {
     const { x, y } = move;
     const pos = this.group.position;
+    if (this.shield > 0) this.shield = Math.max(0, this.shield - dt);
     this.moving = x !== 0 || y !== 0;
 
     if (this.moving) {

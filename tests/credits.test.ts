@@ -1,24 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { CREDITS, THREE_LICENSE } from '../src/credits';
-import { EMOJI_CODES } from '../src/emoji';
 import privacyPage from '../public/confidentialite.html?raw';
 import licenseFile from '../LICENSE?raw';
 
 describe('Crédits et licences', () => {
   const find = (name: string) => CREDITS.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
 
-  it('cite chaque ressource tierce avec sa licence, comme l’exigent CC BY 4.0 et MIT', () => {
+  it('cite chaque ressource tierce avec sa licence, comme l’exigent CC0, MIT et les licences CC BY', () => {
     expect(find('Quaternius')?.license).toContain('CC0');
-    expect(find('Twemoji')?.license).toBe('CC BY 4.0');
-    expect(find('Twemoji')?.author).toMatch(/Twitter/);
     expect(find('three.js')?.license).toContain('MIT');
     // Les sons et la musique sont synthétisés par le jeu : aucune ressource tierce à créditer.
     expect(find('Créés pour le jeu')?.license).toBe('Œuvre originale');
   });
 
-  it('crédite les icônes dès que le jeu en embarque', () => {
-    expect(EMOJI_CODES.length).toBeGreaterThan(0);
-    expect(find('Twemoji')).toBeDefined();
+  it('ne crédite plus Twemoji : les icônes sont dessinées pour le jeu, il n’y a plus de fichier d’emojis', () => {
+    expect(find('Twemoji')).toBeUndefined();
+    expect(find('Créés pour le jeu')?.what).toContain('icônes');
+    expect(licenseFile).not.toContain('Twemoji');
   });
 
   it('remplit toutes les informations, avec des liens sécurisés', () => {
@@ -71,6 +69,6 @@ describe('Politique de confidentialité et licence du dépôt', () => {
 
   it('le dépôt a sa licence, qui réserve les droits et laisse les ressources tierces à leur licence', () => {
     expect(licenseFile).toContain('Tous droits réservés');
-    for (const word of ['Quaternius', 'CC0', 'Twemoji', 'CC BY 4.0', 'three.js', 'MIT']) expect(licenseFile).toContain(word);
+    for (const word of ['Quaternius', 'CC0', 'three.js', 'MIT']) expect(licenseFile).toContain(word);
   });
 });

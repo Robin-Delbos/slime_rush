@@ -1,6 +1,7 @@
 import { CHARACTERS, DIFFICULTIES, SHOP_ITEMS, exportSave, hasLegend, importSave, shopCost, type SaveData } from './meta';
-import { AMULETS, AMULET_MAX_LEVEL, amuletOf } from './amulets';
+import { AMULETS, AMULET_MAX_LEVEL, amuletOf, type Amulet } from './amulets';
 import { countUp } from './anim';
+import { icon as drawIcon, splitIcons } from './icons';
 import { CHEST_BUNDLE, CHEST_ODDS_NOTE, chestOddsTable, formatChance, rewardView, type ChestPrices, type ChestReward, type ChestTier } from './chests';
 import { REVEAL_TIMING, RevealFlow } from './reveal';
 import { CATEGORIES, CATEGORY_HELP, CATEGORY_LABELS, CATEGORY_WEAPONS, COSMETICS, type CosmeticCategory } from './cosmetics';
@@ -8,7 +9,8 @@ import { WEAPON_PREFIX } from './upgrades';
 import { CHANGELOG, CHANGE_LABELS, formatReleaseDate } from './changelog';
 import { CREDITS, THREE_LICENSE } from './credits';
 import { VERSION_LABEL } from './version';
-import { WEAPONS } from './weaponData';
+import { SPECIALS, specialDef } from './specialData';
+import { WEAPONS, weaponDef } from './weaponData';
 import type { Upgrade } from './upgrades';
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -33,8 +35,8 @@ const CHEST_ART =
   '<circle cx="50" cy="15" r="3" fill="#3b2412" stroke="none"/><rect x="48.5" y="15" width="3" height="8" fill="#3b2412" stroke="none"/></g></svg>';
 
 /**
- * Crée l'élément d'une icône : un emoji (texte), ou un dessin SVG si la valeur commence par « <svg ».
- * Les icônes viennent du code du jeu (jamais de l'utilisateur), l'insertion de SVG est donc sûre.
+ * Crée l'élément d'une icône : un dessin SVG complet (la valeur commence par « <svg »), ou un jeton du catalogue (« {heart} »,
+ * voir src/icons.ts). Les icônes viennent du code du jeu (jamais de l'utilisateur), l'insertion de SVG est donc sûre.
  */
 /** Confettis et étincelles de l'ouverture d'un coffre : plus la rareté est haute, plus il y en a. */
 const CONFETTI_COLORS: Record<ChestTier, string[]> = {
@@ -55,7 +57,7 @@ const SPARK_COUNT: Record<ChestTier, number> = { common: 18, rare: 30, legendary
 function iconElement(className: string, icon: string): HTMLSpanElement {
   const node = make('span', className);
   if (icon.startsWith('<svg')) node.innerHTML = icon;
-  else node.textContent = icon;
+  else for (const part of splitIcons(icon)) node.append(typeof part === 'string' ? part : drawIcon(part.icon));
   return node;
 }
 
@@ -95,6 +97,8 @@ export interface UiHandlers {
   onSelectDifficulty(id: string): void;
   /** Ouvre `count` coffres. Renvoie leur contenu, ou null s'il manque des pièces. */
   onOpenChests(count: number): ChestReward[] | null;
+  /** Choisit un pouvoir spécial, en l'achetant d'abord s'il est verrouillé. */
+  onSelectSpecial(id: string): void;
   /** Équipe une amulette pour la prochaine partie (id vide : aucune). */
   onEquipAmulet(id: string, level: number): void;
   onSelectCosmetic(category: CosmeticCategory, id: string): void;
@@ -108,6 +112,8 @@ export interface UiHandlers {
   onToggleSound(): void;
   /** Cadre le héros en entier dans cette zone de l'écran (null : fin de l'aperçu). */
   onPreview(view: { top: number; bottom: number; centerX: number } | null): void;
+  /** Zone libre du menu principal où cadrer le héros (null : cadrage par défaut). Contrairement à l'aperçu, il ne tourne pas. */
+  onFrameHero(view: { top: number; bottom: number; centerX: number } | null): void;
   /** Coupe ou remet la musique seule (les bruitages restent). */
   onToggleMusic(): void;
   /** Remplacement de la progression par une sauvegarde importée, déjà validée. */
@@ -126,6 +132,15 @@ export interface GameOverInfo {
   /** Multiplicateur d'or de la difficulté jouée. */
   multiplier: number;
   isRecord: boolean;
+  /** Boss tués pendant la partie (déjà compris dans `kills`). */
+  bossKills: number;
+  /** Difficulté de la partie jouée (et non celle choisie ensuite au menu). */
+  difficulty: { icon: string; name: string };
+  /** Amulette consommée au lancement de la partie, s'il y en avait une. */
+  amulet: { id: string; level: number } | null;
+  /** Arme et pouvoir spécial de la partie jouée (identifiants, retenus au lancement). */
+  weapon: string;
+  special: string;
 }
 
 /** Toute l'interface HTML posée par-dessus le canvas 3D : HUD, menu, boutique, écrans de partie. */
@@ -179,6 +194,9 @@ export class Ui {
   private shownText = new Map<HTMLElement, string>();
   /** Héros à acheter que l'on regarde dans l'aperçu (pas encore acheté), ou null. */
   private tryHero: string | null = null;
+  /** Arme et pouvoir payants regardés au menu sans être achetés (jamais sauvegardés : seul l'achat change le choix). */
+  private tryWeapon: string | null = null;
+  private trySpecial: string | null = null;
 
   constructor(
     private save: SaveData,
@@ -397,7 +415,7 @@ export class Ui {
     const best = data.bestTime > 0 ? formatTime(data.bestTime) : '--:--';
     const characters = `${data.unlocked.length} personnage${data.unlocked.length > 1 ? 's' : ''}`;
     this.setSaveStatus(
-      `Sauvegarde trouvée : 🪙 ${data.gold} · 🏆 ${best} · ${characters}. Elle remplacera votre progression actuelle (🪙 ${this.save.gold}).`,
+      `Sauvegarde trouvée : {coin} ${data.gold} · {trophy} ${best} · ${characters}. Elle remplacera votre progression actuelle ({coin} ${this.save.gold}).`,
     );
   }
 
@@ -426,7 +444,12 @@ export class Ui {
     pill.classList.toggle('hidden', !worn || count < 1);
     if (!worn || count < 1) return;
     const level = Math.min(save.amuletLevel, count, AMULET_MAX_LEVEL);
-    const label = `Amulette équipée : ${worn.name}, niveau ${level}`;
+    this.fillAmuletPill(pill, worn, level, 'Amulette équipée');
+  }
+
+  /** Icône et « ×niveau » d'une amulette dans une pastille (menu et HUD), avec son nom pour les lecteurs d'écran. */
+  private fillAmuletPill(pill: HTMLElement, worn: Amulet, level: number, prefix: string): void {
+    const label = `${prefix} : ${worn.name}, niveau ${level}`;
     pill.title = label;
     pill.setAttribute('aria-label', label);
     pill.replaceChildren(iconElement('pill-icon', worn.icon), make('span', 'pill-level', `×${level}`));
@@ -435,21 +458,21 @@ export class Ui {
   /** Redessine le menu et la boutique d'après la sauvegarde. */
   refresh(): void {
     const { save } = this;
-    el('menu-gold').textContent = `🪙 ${save.gold}`;
-    el('shop-gold').textContent = `🪙 ${save.gold}`;
-    el('collection-gold').textContent = `🪙 ${save.gold}`;
-    el('best-start').textContent = save.bestTime > 0 ? `🏆 ${formatTime(save.bestTime)}` : '🏆 --:--';
+    el('menu-gold').textContent = `{coin} ${save.gold}`;
+    el('shop-gold').textContent = `{coin} ${save.gold}`;
+    el('collection-gold').textContent = `{coin} ${save.gold}`;
+    el('best-start').textContent = save.bestTime > 0 ? `{trophy} ${formatTime(save.bestTime)}` : '{trophy} --:--';
     this.refreshAmuletPill();
-    el('btn-sound').textContent = save.muted ? '🔇' : '🔊';
+    el('btn-sound').textContent = save.muted ? '{mute}' : '{sound}';
     // Tout le son coupé : la musique l'est aussi, et son bouton est grisé (on ne peut la remettre qu'avec le son).
     const musicOn = save.music && !save.muted;
     el('btn-music-menu').classList.toggle('off', !musicOn);
     el<HTMLButtonElement>('btn-music-menu').disabled = save.muted;
     el('btn-music-menu').setAttribute('aria-pressed', String(musicOn));
-    el('btn-music').textContent = `🎵 Musique : ${musicOn ? 'oui' : 'non'}`;
+    el('btn-music').textContent = `{music} Musique : ${musicOn ? 'oui' : 'non'}`;
     el<HTMLButtonElement>('btn-music').disabled = save.muted;
     el('btn-music').setAttribute('aria-pressed', String(musicOn));
-    el('btn-sound-pause').textContent = `${save.muted ? '🔇' : '🔊'} Son : ${save.muted ? 'non' : 'oui'}`;
+    el('btn-sound-pause').textContent = `${save.muted ? '{mute}' : '{sound}'} Son : ${save.muted ? 'non' : 'oui'}`;
     el('btn-sound-pause').setAttribute('aria-pressed', String(!save.muted));
 
     const characters = el('characters');
@@ -462,7 +485,7 @@ export class Ui {
       const trying = this.tryHero === c.id;
       const card = make('button', `char-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}${trying ? ' trying' : ''}`);
       card.dataset.id = c.id;
-      const status = selected ? 'Choisie' : unlocked ? 'Choisir' : trying ? 'Aperçu' : c.chest ? '🎁 Coffres' : `🪙 ${c.cost}`;
+      const status = selected ? 'Choisie' : unlocked ? 'Choisir' : trying ? 'Aperçu' : c.chest ? '{gift} Coffres' : `{coin} ${c.cost}`;
       card.append(make('span', 'char-name', c.name), make('span', 'char-desc', c.desc), make('span', 'char-status', status));
       card.addEventListener('click', () => {
         if (unlocked) {
@@ -482,7 +505,7 @@ export class Ui {
     // Un héros de coffre ne s'achète pas : pas de bouton, juste l'aperçu et l'indication d'où le trouver.
     buy.classList.toggle('hidden', !tried || !!tried.chest);
     if (tried && !tried.chest) {
-      buy.textContent = `Acheter ${tried.name} · ${tried.cost} 🪙`;
+      buy.textContent = `Acheter ${tried.name} · ${tried.cost} {coin}`;
       buy.disabled = save.gold < tried.cost;
       buy.onclick = () => {
         this.setTryHero(null);
@@ -494,6 +517,9 @@ export class Ui {
     const hint = shownHero.chest && !save.unlocked.includes(shownHero.id) ? ' (à trouver dans les coffres)' : '';
     el('hero-desc').textContent = `${shownHero.name} : ${shownHero.desc}${hint}`;
 
+    // Un aperçu devenu inutile (élément acquis entre-temps, par un coffre par exemple) disparaît.
+    if (this.tryWeapon && save.weapons.includes(this.tryWeapon)) this.tryWeapon = null;
+    if (this.trySpecial && save.specials.includes(this.trySpecial)) this.trySpecial = null;
     const weapons = el('weapons');
     weapons.replaceChildren();
     for (const w of WEAPONS) {
@@ -501,36 +527,88 @@ export class Ui {
       // Une arme de coffre reste secrète tant qu'elle n'est pas trouvée.
       if (w.chest && !unlocked) continue;
       const selected = save.weapon === w.id;
-      const card = make('button', `weapon-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}`);
+      const previewing = !unlocked && this.tryWeapon === w.id;
+      const card = make('button', `weapon-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}${previewing ? ' previewing' : ''}`);
       card.dataset.id = w.id;
-      const status = selected ? 'Choisie' : unlocked ? 'Choisir' : `🪙 ${w.cost}`;
-      card.append(iconElement('weapon-icon', w.icon), make('span', 'char-name', w.name), make('span', 'char-status', status));
+      const status = selected ? 'Choisie' : unlocked ? 'Choisir' : `{coin} ${w.cost}`;
+      card.append(iconElement('weapon-icon', w.icon), make('span', 'char-name', w.name), make('span', status === 'Choisir' ? 'char-status pick' : 'char-status', status));
       // Le badge n'apparaît que pour la difficulté avec laquelle le niveau 100 a été atteint.
       if (hasLegend(save, w.id)) {
-        const badge = make('span', 'legend-badge', '🏆');
+        const badge = make('span', 'legend-badge', '{trophy}');
         const difficulty = DIFFICULTIES.find((d) => d.id === save.difficulty)?.name ?? '';
         badge.title = `Niveau 100 atteint avec cette arme en difficulté ${difficulty}`;
         card.append(badge);
       }
-      card.addEventListener('click', () => this.handlers.onSelectWeapon(w.id));
+      card.addEventListener('click', () => {
+        // Une arme possédée se choisit tout de suite ; une arme payante se regarde seulement (le bouton « Acheter » l'achète).
+        if (unlocked) {
+          this.tryWeapon = null;
+          this.handlers.onSelectWeapon(w.id);
+          return;
+        }
+        this.handlers.onNavigate();
+        this.tryWeapon = w.id;
+        this.refresh();
+      });
       weapons.append(card);
     }
     // Le nombre d'armes règle la taille des tuiles : elles restent toutes sur une ligne (voir `#weapons` dans style.css).
     weapons.style.setProperty('--count', String(Math.max(1, weapons.children.length)));
 
     const chosen = WEAPONS.find((w) => w.id === save.weapon) ?? WEAPONS[0];
+    const triedWeapon = this.tryWeapon ? weaponDef(this.tryWeapon) : undefined;
+    const shownWeapon = triedWeapon ?? chosen;
     const weaponDesc = el('weapon-desc');
-    weaponDesc.textContent = `${chosen.name} : ${chosen.desc}`;
+    weaponDesc.replaceChildren(make('span', 'desc-name', `${shownWeapon.name} : `), shownWeapon.desc);
     // Le trophée du coin de la tuile n'a qu'une info-bulle (invisible au toucher) : la même information est écrite ici.
     // Le badge ne vaut que pour la difficulté choisie, donc la mention aussi.
-    if (hasLegend(save, chosen.id)) weaponDesc.append(' · ', make('span', 'legend-note', '🏆 Niveau 100 atteint'));
+    if (!triedWeapon && hasLegend(save, chosen.id)) weaponDesc.append(' · ', make('span', 'legend-note', '{trophy} Niveau 100 atteint'));
+    this.fillBuyButton('btn-buy-weapon', triedWeapon, (id) => {
+      this.tryWeapon = null;
+      this.handlers.onSelectWeapon(id);
+    });
+
+    // Pouvoirs spéciaux : mêmes cartes que les armes. Un pouvoir de coffre reste secret tant qu'il n'est pas trouvé.
+    const specials = el('specials');
+    specials.replaceChildren();
+    for (const sp of SPECIALS) {
+      const unlocked = save.specials.includes(sp.id);
+      if (sp.chest && !unlocked) continue;
+      const selected = save.special === sp.id;
+      const previewing = !unlocked && this.trySpecial === sp.id;
+      const card = make('button', `weapon-card special-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}${previewing ? ' previewing' : ''}`);
+      card.dataset.id = sp.id;
+      const status = selected ? 'Choisi' : unlocked ? 'Choisir' : `{coin} ${sp.cost}`;
+      card.append(iconElement('weapon-icon', sp.icon), make('span', 'char-name', sp.name), make('span', status === 'Choisir' ? 'char-status pick' : 'char-status', status));
+      card.addEventListener('click', () => {
+        if (unlocked) {
+          this.trySpecial = null;
+          this.handlers.onSelectSpecial(sp.id);
+          return;
+        }
+        this.handlers.onNavigate();
+        this.trySpecial = sp.id;
+        this.refresh();
+      });
+      specials.append(card);
+    }
+    // Au plus quatre cartes par ligne : au-delà, le pouvoir passe à la ligne au lieu de rétrécir.
+    specials.style.setProperty('--cols', String(Math.min(4, Math.max(1, specials.children.length))));
+    const chosenSpecial = specialDef(save.special) ?? SPECIALS[0];
+    const triedSpecial = this.trySpecial ? specialDef(this.trySpecial) : undefined;
+    const shownSpecial = triedSpecial ?? chosenSpecial;
+    el('special-desc').replaceChildren(make('span', 'desc-name', `${shownSpecial.name} : `), shownSpecial.desc);
+    this.fillBuyButton('btn-buy-special', triedSpecial, (id) => {
+      this.trySpecial = null;
+      this.handlers.onSelectSpecial(id);
+    });
 
     const difficulty = el('difficulty');
     difficulty.replaceChildren();
     for (const d of DIFFICULTIES) {
       const button = make('button', `diff-btn${save.difficulty === d.id ? ' selected' : ''}`);
       button.dataset.id = d.id;
-      button.append(make('span', 'diff-name', `${d.icon} ${d.name}`), make('span', 'diff-gold', `🪙 ×${d.gold}`));
+      button.append(make('span', 'diff-name', `${d.icon} ${d.name}`), make('span', 'diff-gold', `{coin} ×${d.gold}`));
       button.addEventListener('click', () => this.handlers.onSelectDifficulty(d.id));
       difficulty.append(button);
     }
@@ -551,13 +629,28 @@ export class Ui {
         make('span', 'shop-level', `${level} / ${item.max}`),
         make('span', 'shop-desc', item.desc),
       );
-      const buy = make('button', 'shop-buy', maxed ? 'MAX' : `🪙 ${cost}`);
+      const buy = make('button', 'shop-buy', maxed ? 'MAX' : `{coin} ${cost}`);
       buy.dataset.id = item.id;
       buy.disabled = maxed || save.gold < cost;
       buy.addEventListener('click', () => this.handlers.onBuy(item.id));
       row.append(make('span', 'shop-icon', item.icon), text, buy);
       items.append(row);
     }
+    // Le nombre de cartes et la longueur des descriptions changent la hauteur de l'équipement : on recadre le héros dans ce qui reste.
+    requestAnimationFrame(() => this.syncPreview());
+  }
+
+  /**
+   * Bouton « Acheter » d'une arme ou d'un pouvoir regardé sans être acheté (caché s'il n'y en a pas). Seul lui achète ; il est
+   * grisé quand l'or manque, et son texte ne contient que le prix (la pièce est sur la carte).
+   */
+  private fillBuyButton(id: string, tried: { id: string; cost: number } | undefined, buy: (id: string) => void): void {
+    const button = el<HTMLButtonElement>(id);
+    button.classList.toggle('hidden', !tried);
+    if (!tried) return;
+    button.textContent = `Acheter · ${tried.cost}`;
+    button.disabled = this.save.gold < tried.cost;
+    button.onclick = () => buy(tried.id);
   }
 
   /** Écran des coffres : or, prix, et boutons grisés quand il manque des pièces. */
@@ -566,8 +659,8 @@ private refreshChests(): void {
     const prices = this.handlers.chestPrices();
     el<HTMLButtonElement>('btn-chest-1').disabled = gold < prices.single;
     el<HTMLButtonElement>('btn-chest-3').disabled = gold < prices.bundle;
-    el('btn-chest-1').textContent = `🎁 Un coffre · ${prices.single} 🪙`;
-    el('btn-chest-3').textContent = `🎁 ${CHEST_BUNDLE.count} coffres · ${prices.bundle} 🪙`;
+    el('btn-chest-1').textContent = `{gift} Un coffre · ${prices.single} {coin}`;
+    el('btn-chest-3').textContent = `{gift} ${CHEST_BUNDLE.count} coffres · ${prices.bundle} {coin}`;
     // Le bouton Boutique du menu et l'onglet Coffres s'animent et portent un « ! » dès qu'on a de quoi ouvrir un coffre.
     const affordable = gold >= prices.single;
     el('btn-shop').classList.toggle('ready', affordable);
@@ -640,7 +733,7 @@ private refreshChests(): void {
         if (c.color === 'rainbow') dot.classList.add('rainbow');
         else if (c.color !== null) dot.style.background = '#' + c.color.toString(16).padStart(6, '0');
         else dot.classList.add('plain');
-        button.append(dot, make('span', 'swatch-name', owned ? c.name : '🔒 ???'));
+        button.append(dot, make('span', 'swatch-name', owned ? c.name : '{lock} ???'));
         button.addEventListener('click', () => this.handlers.onSelectCosmetic(category, c.id));
         swatches.append(button);
       }
@@ -666,11 +759,29 @@ private refreshChests(): void {
     this.syncPreview();
   }
 
+  /**
+   * Zone libre du menu principal, où le héros se cadre : entre l'en-tête (logo, pastilles) et l'équipement (portrait), ou
+   * entre les colonnes d'armes et de pouvoirs et au-dessus de la difficulté (paysage). Null si le menu est caché ou si la
+   * zone est trop petite : la caméra reprend alors son cadrage par défaut.
+   */
+  private menuStage(): { top: number; bottom: number; centerX: number } | null {
+    if (this.start.classList.contains('hidden') || this.start.classList.contains('covered')) return null;
+    const top = this.start.querySelector<HTMLElement>('.menu-top')?.getBoundingClientRect().bottom ?? 0;
+    const loadout = this.start.querySelector<HTMLElement>('.loadout');
+    if (!loadout) return null;
+    // En paysage, `.loadout` est dissous (display: contents) : le héros a toute la hauteur jusqu'à la difficulté.
+    const columns = getComputedStyle(loadout).display === 'contents';
+    const below = columns ? el('difficulty').getBoundingClientRect().top : loadout.getBoundingClientRect().top;
+    const bottom = below - 4;
+    return bottom - top > 60 ? { top: top + 4, bottom, centerX: window.innerWidth / 2 } : null;
+  }
+
   /** Aperçu du héros en entier tant que l'onglet des héros de la collection est ouvert. */
   private syncPreview(): void {
     const showing = !this.collection.classList.contains('hidden') && this.collection.dataset.tab === 'heroes' && !this.start.classList.contains('hidden');
     if (!showing) {
       this.handlers.onPreview(null);
+      this.handlers.onFrameHero(this.menuStage());
       // On quitte l'écran des héros : le héros regardé sans être acheté est remis, c'est de nouveau le héros choisi qu'on voit.
       this.setTryHero(null);
       return;
@@ -992,7 +1103,7 @@ private clearChestTimers(): void {
     const prices = this.handlers.chestPrices();
     const bundle = this.revealRewards.length === CHEST_BUNDLE.count;
     const price = bundle ? prices.bundle : prices.single;
-    again.textContent = `🎁 Encore ${bundle ? CHEST_BUNDLE.count + ' coffres' : 'un coffre'} · ${price} 🪙`;
+    again.textContent = `{gift} Encore ${bundle ? CHEST_BUNDLE.count + ' coffres' : 'un coffre'} · ${price} {coin}`;
     again.disabled = this.save.gold < price;
     el('reveal-actions').classList.remove('hidden');
   }
@@ -1041,10 +1152,31 @@ private clearChestTimers(): void {
     this.updateCover();
   }
 
-  showGame(): void {
+  /** Affiche le HUD ; `amulet` est celle consommée pour cette partie (pastille cachée s'il n'y en a pas). */
+  showGame(amulet: { id: string; level: number } | null = null, specialId = ''): void {
     this.written.clear();
     for (const node of [this.start, this.shop, this.saveScreen, this.credits, this.changelog, this.collection, this.levelUp, this.pause, this.gameOver]) node.classList.add('hidden');
     this.hud.classList.remove('hidden');
+    this.tryWeapon = null;
+    this.trySpecial = null;
+    const pill = el('hud-amulet');
+    const worn = amulet ? amuletOf(amulet.id) : undefined;
+    pill.classList.toggle('hidden', !worn);
+    if (worn && amulet) this.fillAmuletPill(pill, worn, amulet.level, 'Amulette de la partie');
+    this.showSpecialButton(specialId);
+  }
+
+  /** Bouton du pouvoir spécial en partie : icône, couleur de la jauge et texte d'aide du pouvoir choisi. */
+  private showSpecialButton(id: string): void {
+    const def = specialDef(id) ?? SPECIALS[0];
+    const hex = '#' + def.color.toString(16).padStart(6, '0');
+    const [r, g, b] = [def.color >> 16, (def.color >> 8) & 255, def.color & 255];
+    this.special.style.setProperty('--special-color', hex);
+    this.special.style.setProperty('--special-glow', `rgba(${r}, ${g}, ${b}, 0.85)`);
+    this.special.setAttribute('aria-label', `Pouvoir spécial : ${def.name}`);
+    this.special.title = def.name;
+    el('special-icon').replaceChildren(iconElement('special-svg', def.icon));
+    this.specialHint.textContent = def.aim === 'none' ? 'Touchez pour déclencher' : 'Touchez la zone à frapper';
   }
 
   setPaused(paused: boolean): void {
@@ -1100,8 +1232,8 @@ private clearChestTimers(): void {
     this.setWidth(this.xpFill, Math.min(1, xpRatio));
     this.setText(this.level, `Niv. ${level}`);
     this.setText(this.timer, formatTime(time));
-    this.setText(this.kills, `💀 ${kills}`);
-    this.setText(this.gold, `🪙 ${Math.floor(gold)}`);
+    this.setText(this.kills, `{skull} ${kills}`);
+    this.setText(this.gold, `{coin} ${Math.floor(gold)}`);
   }
 
   hurtFlash(): void {
@@ -1137,7 +1269,7 @@ private clearChestTimers(): void {
     if (seconds === this.legendShown) return;
     this.legendShown = seconds;
     this.legendPill.classList.toggle('hidden', seconds <= 0);
-    if (seconds > 0) this.legendPill.textContent = `👑 Légende ${seconds} s`;
+    if (seconds > 0) this.legendPill.textContent = `{crown} Légende ${seconds} s`;
   }
 
   /** Bannière centrale qui s'affiche un instant (arrivée d'un boss). */
@@ -1159,7 +1291,7 @@ private clearChestTimers(): void {
   setBossBars(bars: { x: number; y: number; ratio: number; off: boolean }[]): void {
     while (this.bossBars.children.length < bars.length) {
       const bar = make('div', 'boss-bar');
-      bar.append(make('span', 'boss-skull', '💀'), make('div', 'boss-track'));
+      bar.append(make('span', 'boss-icon', '{devil}'), make('div', 'boss-track'));
       bar.lastElementChild!.append(make('div', 'boss-fill'));
       this.bossBars.append(bar);
     }
@@ -1181,7 +1313,7 @@ private clearChestTimers(): void {
     const earnedNode = make('span', '');
     const totalNode = make('span', '');
     const bonus = info.multiplier !== 1 ? ` (×${info.multiplier})` : '';
-    node.replaceChildren(document.createTextNode('🪙 +'), earnedNode, document.createTextNode(`${bonus} (total `), totalNode, document.createTextNode(')'));
+    node.replaceChildren(document.createTextNode('{coin} +'), earnedNode, document.createTextNode(`${bonus} (total `), totalNode, document.createTextNode(')'));
     const render = (earned: number) => {
       earnedNode.textContent = String(earned);
       totalNode.textContent = String(total - info.reward + earned);
@@ -1208,12 +1340,33 @@ private clearChestTimers(): void {
     this.lowHp.classList.remove('active');
     const stats = el('gameover-stats');
     const reward = make('span', 'reward');
-    stats.replaceChildren(
-      make('span', '', `⏱️ ${formatTime(info.time)}`),
-      make('span', '', `💀 ${info.kills} ennemis`),
-      make('span', '', `⭐ Niveau ${info.level}`),
-      reward,
-    );
+    const rows: HTMLElement[] = [
+      make('span', '', `{stopwatch} ${formatTime(info.time)}`),
+      make('span', '', `{skull} ${info.kills} ennemis`),
+      make('span', '', `{star} Niveau ${info.level}`),
+      make('span', 'stat-boss', `{devil} ${info.bossKills} boss`),
+      make('span', 'stat-difficulty', `${info.difficulty.icon} ${info.difficulty.name}`),
+    ];
+    // Arme et pouvoir jouées, avec leur icône (dessinée), puis l'amulette s'il y en avait une.
+    const weapon = weaponDef(info.weapon);
+    if (weapon) {
+      const row = make('span', 'stat-icon-row stat-weapon');
+      row.append(iconElement('pill-icon', weapon.icon), weapon.name);
+      rows.push(row);
+    }
+    const special = specialDef(info.special);
+    if (special) {
+      const row = make('span', 'stat-icon-row stat-special');
+      row.append(iconElement('pill-icon', special.icon), special.name);
+      rows.push(row);
+    }
+    const worn = info.amulet ? amuletOf(info.amulet.id) : undefined;
+    if (worn && info.amulet) {
+      const row = make('span', 'stat-icon-row stat-amulet');
+      row.append(iconElement('pill-icon', worn.icon), `${worn.name} ×${info.amulet.level}`);
+      rows.push(row);
+    }
+    stats.replaceChildren(...rows, reward);
     this.countReward(reward, info);
     el('best-gameover').textContent = info.isRecord
       ? 'Nouveau record !'

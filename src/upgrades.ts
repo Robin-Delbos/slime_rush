@@ -22,24 +22,24 @@ export const WEAPON_PREFIX = 'weapon:';
 export const PASSIVES: Upgrade[] = [
   {
     id: 'power',
-    icon: '💥',
-    name: 'Force',
+    icon: '{burst}',
+    name: 'Puissance',
     desc: '+12 % de dégâts, toutes armes',
     max: 4,
     apply: ({ player }) => (player.stats.damage *= 1.12),
   },
   {
     id: 'speed',
-    icon: '👟',
-    name: 'Bottes',
+    icon: '{boots}',
+    name: 'Agilité',
     desc: '+10 % de vitesse',
     max: 5,
     apply: ({ player }) => (player.stats.speed *= 1.1),
   },
   {
     id: 'hp',
-    icon: '❤️',
-    name: 'Cœur',
+    icon: '{heart}',
+    name: 'Vitalité',
     desc: '+25 PV max et soigne 10 PV',
     max: 6,
     apply: ({ player }) => {
@@ -49,7 +49,7 @@ export const PASSIVES: Upgrade[] = [
   },
   {
     id: 'regen',
-    icon: '🌿',
+    icon: '{leaf}',
     name: 'Régénération',
     desc: '+1 PV par seconde',
     max: 3,
@@ -57,8 +57,8 @@ export const PASSIVES: Upgrade[] = [
   },
   {
     id: 'magnet',
-    icon: '🧲',
-    name: 'Aimant',
+    icon: '{magnet}',
+    name: 'Magnétisme',
     desc: '+40 % de portée de ramassage',
     max: 4,
     apply: ({ player }) => (player.stats.magnet *= 1.4),
@@ -95,6 +95,18 @@ export function rollUpgrades(levels: Map<string, number>, count: number): Upgrad
     picks.push(pool.splice(Math.floor(random() * pool.length), 1)[0]);
   }
   return picks;
+}
+
+/**
+ * Reste-t-il au moins une carte à proposer ? Sans tirage au hasard (contrairement à `rollUpgrades`), donc sans toucher à
+ * l'aléatoire de la partie : sert à savoir quand les cartes sont épuisées.
+ */
+export function hasUpgradesLeft(levels: Map<string, number>): boolean {
+  if (PASSIVES.some((u) => (levels.get(u.id) ?? 0) < u.max)) return true;
+  return WEAPONS.some((def) => {
+    const level = levels.get(WEAPON_PREFIX + def.id) ?? 0;
+    return level > 0 && level < def.levels.length;
+  });
 }
 
 /** Définition d'arme d'après l'identifiant d'une amélioration, si c'en est une. */

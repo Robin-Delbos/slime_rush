@@ -135,9 +135,12 @@ export interface Enemy {
   boss?: BossState;
   /** Temps restant du flash blanc après un coup. */
   flash: number;
-  /** Temps avant de pouvoir être retouché par un orbe. */
-  orbCooldown: number;
+  /** Temps restant du gel (Gel) : un ennemi ordinaire est immobile et inoffensif, un boss agit à vitesse réduite. */
+  frozen: number;
 }
+
+/** Vitesse d'un boss gelé : la moitié de la normale (déplacements et délais de ses attaques). */
+export const BOSS_FROZEN_SPEED = 0.5;
 
 /** Ennemi mort, encore affiché le temps d'une courte animation de disparition. */
 interface Corpse {
@@ -147,6 +150,8 @@ interface Corpse {
   angle: number;
   frame: number;
   age: number;
+  /** Mort pendant un gel : il disparaît en bleu. */
+  frozen: boolean;
 }
 
 /**
@@ -178,7 +183,31 @@ const SPAWN_GAP = 1;
 const GRID_HALF = ARENA + 40;
 const DEATH_TIME = 0.22;
 const FLASH = new THREE.Color(3, 3, 3);
+/** Bleu glace d'un ennemi gelé, et bleu clair quand il est touché : une couleur unie, qui remplace celles du modèle. */
+export const ICE_COLOR = new THREE.Color(0.02, 0.3, 1.1);
+export const ICE_FLASH_COLOR = new THREE.Color(0.4, 0.95, 2.4);
+/** Dans les couleurs d'instance, un gelé est écrit en négatif : c'est ce que reconnaît le matériau (voir `frostable`). */
+const FROZEN = ICE_COLOR.clone().multiplyScalar(-1);
+const FROZEN_FLASH = ICE_FLASH_COLOR.clone().multiplyScalar(-1);
+/** Rayon du disque de givre au sol, en multiple du rayon de l'ennemi. */
+const FROST_SIZE = 1.5;
 const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Prépare un matériau d'ennemi à l'état gelé : une couleur d'instance négative remplace la couleur du modèle (par son opposé)
+ * au lieu de la multiplier, sans quoi un slime vert resterait verdâtre. Aucun maillage ni appel de dessin en plus.
+ */
+function frostable(material: THREE.Material): void {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <color_vertex>',
+      `#include <color_vertex>
+#ifdef USE_INSTANCING_COLOR
+  if ( instanceColor.r < 0.0 ) vColor.rgb = - instanceColor.rgb;
+#endif`,
+    );
+  };
+}
 
 /** Plus grand rayon d'ennemi (un boss) : fixe la taille des cases de la grille de séparation. */
 const MAX_ENEMY_RADIUS = Math.max(...ENEMY_TYPES.map((t) => t.radius));
@@ -198,8 +227,12 @@ export class Enemies {
   private meshes: THREE.InstancedMesh[][];
   private visuals: EnemyVisual[];
   private spawnBudget = 0;
+
+  private spawned = 0;
   /** Ombre ronde sous chaque ennemi : les sépare du sol et de leurs voisins. */
   private shadows: THREE.InstancedMesh;
+  /** Disque de givre bleu sous chaque ennemi gelé (rien n'est dessiné hors d'un gel). */
+  private frost: THREE.InstancedMesh;
   /** Annonces au sol des attaques de boss : bandes (charge, salve) et disques (onde de choc). */
   private markers: THREE.InstancedMesh;
   private discs: THREE.InstancedMesh;
@@ -219,6 +252,7 @@ export class Enemies {
 
   constructor(scene: THREE.Scene, visuals: EnemyVisuals) {
     this.visuals = ENEMY_TYPES.map((t) => visuals[t.id] ?? placeholderVisual(t));
+    for (const visual of this.visuals) frostable(visual.material);
     this.meshes = this.visuals.map((visual) =>
       visual.frames.map((geometry) => {
         const mesh = new THREE.InstancedMesh(geometry, visual.material, MAX_ENEMIES);
@@ -271,6 +305,19 @@ export class Enemies {
     this.shadows.count = 0;
     this.shadows.frustumCulled = false;
     scene.add(this.shadows);
+
+    this.frost = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x2f9bff, transparent: true, opacity: 0.6, depthWrite: false }),
+      MAX_ENEMIES,
+    );
+    this.frost.name = 'frost';
+    // Juste au-dessus de l'ombre.
+    this.frost.position.y = 0.035;
+    this.frost.count = 0;
+    this.frost.visible = false;
+    this.frost.frustumCulled = false;
+    scene.add(this.frost);
   }
 
   clear(): void {
@@ -303,6 +350,12 @@ export class Enemies {
         this.updateBoss(e, dt, player, damageScale);
         continue;
       }
+      if (e.frozen > 0) {
+        // Gelé : ni déplacement ni dégâts de contact, le temps passe seulement.
+        e.frozen -= dt;
+        e.flash -= dt;
+        continue;
+      }
       const dx = px - e.x;
       const dz = pz - e.z;
       const d = Math.hypot(dx, dz) || 0.0001;
@@ -321,7 +374,6 @@ export class Enemies {
         e.z = pz - (dz / d) * reach;
       }
       e.flash -= dt;
-      e.orbCooldown -= dt;
     }
 
     // Projectiles des boss : avancent en ligne droite, blessent le héros au contact.
@@ -352,8 +404,14 @@ export class Enemies {
   }
 
   /** Boss : marche vers le joueur, s'arrête pour viser, puis lance l'attaque prévue. */
-  private updateBoss(e: Enemy, dt: number, player: Player, damageScale: number): void {
+  private updateBoss(e: Enemy, realDt: number, player: Player, damageScale: number): void {
     const b = e.boss!;
+    // Gelé, un boss n'est pas arrêté mais ralenti : déplacements, visée et attaques à moitié vitesse.
+    let dt = realDt;
+    if (e.frozen > 0) {
+      e.frozen -= realDt;
+      dt = realDt * BOSS_FROZEN_SPEED;
+    }
     const dx = player.x - e.x;
     const dz = player.z - e.z;
     const d = Math.hypot(dx, dz) || 0.0001;
@@ -408,8 +466,7 @@ export class Enemies {
       e.x = player.x - (ex / dist) * reach;
       e.z = player.z - (ez / dist) * reach;
     }
-    e.flash -= dt;
-    e.orbCooldown -= dt;
+    e.flash -= realDt;
   }
 
   /** Fin d'une attaque : retour à la marche, et choix de la suivante. */
@@ -492,7 +549,7 @@ export class Enemies {
       const e = this.list[i];
       if (e.hp > 0) continue;
       onDeath(e);
-      this.corpses.push({ x: e.x, z: e.z, type: e.type, angle: e.angle, frame: e.phase, age: 0 });
+      this.corpses.push({ x: e.x, z: e.z, type: e.type, angle: e.angle, frame: e.phase, age: 0, frozen: e.frozen > 0 });
       this.list[i] = this.list[this.list.length - 1];
       this.list.pop();
     }
@@ -527,7 +584,7 @@ export class Enemies {
       angle: 0,
       phase: random(),
       flash: 0,
-      orbCooldown: 0,
+      frozen: 0,
     };
     if (type.boss) {
       enemy.boss = {
@@ -571,6 +628,7 @@ export class Enemies {
   private sync(time: number): void {
     for (const frames of this.meshes) for (const mesh of frames) mesh.count = 0;
     let shadows = 0;
+    let frosted = 0;
 
     for (const e of this.list) {
       const visual = this.visuals[e.type.index];
@@ -591,8 +649,17 @@ export class Enemies {
       }
       this.placeShadow(shadows++, e.x, e.z, e.radius * 1.15 * size);
       const cycle = time * e.type.animSpeed + e.phase;
-      this.place(e.type, cycle, e.x, e.z, e.angle, sx, sy, e.flash > 0 ? FLASH : visual.tint);
+      const color = e.frozen > 0 ? (e.flash > 0 ? FROZEN_FLASH : FROZEN) : e.flash > 0 ? FLASH : visual.tint;
+      this.place(e.type, cycle, e.x, e.z, e.angle, sx, sy, color);
+      if (e.frozen > 0) {
+        this.p.set(e.x, 0, e.z);
+        this.s.set(e.radius * FROST_SIZE, 1, e.radius * FROST_SIZE);
+        this.frost.setMatrixAt(frosted++, this.m.compose(this.p, this.q.identity(), this.s));
+      }
     }
+    this.frost.count = frosted;
+    this.frost.visible = frosted > 0;
+    if (frosted > 0) this.frost.instanceMatrix.needsUpdate = true;
 
     // Annonces au sol des attaques de boss pendant la visée.
     let strips = 0;
@@ -635,7 +702,7 @@ export class Enemies {
     for (const c of this.corpses) {
       // Disparition : l'ennemi s'aplatit et rétrécit en flashant.
       const k = c.age / DEATH_TIME;
-      this.place(c.type, c.frame, c.x, c.z, c.angle, 1 + k * 0.5 - k * k * 1.5, 1 - k, FLASH);
+      this.place(c.type, c.frame, c.x, c.z, c.angle, 1 + k * 0.5 - k * k * 1.5, 1 - k, c.frozen ? FROZEN_FLASH : FLASH);
     }
 
     for (const frames of this.meshes) {

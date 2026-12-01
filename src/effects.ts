@@ -17,6 +17,11 @@ interface Particle {
 }
 
 const MAX_PARTICLES = 400;
+/**
+ * Places en plus, réservées à la Foudre : elle doit se voir jusqu'à sa dernière cible, même quand les autres effets occupent
+ * déjà toutes les places.
+ */
+const LIGHTNING_RESERVE = 500;
 const MAX_FLOATERS = 28;
 const GRAVITY = 22;
 const WAVE_TIME = 0.45;
@@ -24,6 +29,8 @@ const WAVE_TIME = 0.45;
 /** Effets purement visuels : particules 3D et textes flottants (dégâts, gains). */
 export class Effects {
   private particles: Particle[] = [];
+  /** Nombre de particules au-delà duquel les effets n'en ajoutent plus. */
+  private limit = MAX_PARTICLES;
   private mesh: THREE.InstancedMesh;
   private floaters = 0;
   private waves: { mesh: THREE.Mesh; material: THREE.MeshBasicMaterial; radius: number; age: number; peak: number }[] = [];
@@ -43,7 +50,7 @@ export class Effects {
     this.mesh = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.6, 0),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
-      MAX_PARTICLES,
+      MAX_PARTICLES + LIGHTNING_RESERVE,
     );
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
@@ -64,7 +71,7 @@ export class Effects {
 
   /** Gerbe de particules partant du point donné. */
   burst(x: number, y: number, z: number, color: THREE.Color, count: number, power = 5, size = 0.16): void {
-    for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; i++) {
+    for (let i = 0; i < count && this.particles.length < this.limit; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = power * (0.4 + Math.random() * 0.6);
       const life = 0.35 + Math.random() * 0.3;
@@ -87,7 +94,7 @@ export class Effects {
 
   /** Petits nuages qui gonflent puis se dissipent : mort d'un ennemi, poussière sous les pas. */
   puff(x: number, y: number, z: number, color: THREE.Color, size: number, count = 3): void {
-    for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; i++) {
+    for (let i = 0; i < count && this.particles.length < this.limit; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = 0.6 + Math.random() * 1.4;
       const life = 0.4 + Math.random() * 0.3;
@@ -110,7 +117,7 @@ export class Effects {
 
   /** Couronne d'étincelles qui part d'un cercle de rayon donné (pulsation d'aura, onde de choc). */
   ring(x: number, z: number, radius: number, color: THREE.Color, count: number, size = 0.2): void {
-    for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; i++) {
+    for (let i = 0; i < count && this.particles.length < this.limit; i++) {
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
       const life = 0.35 + Math.random() * 0.25;
       this.particles.push({
@@ -128,6 +135,28 @@ export class Effects {
         puff: false,
       });
     }
+  }
+
+  /** Foudre : un éclair qui part du point touché (x, z) et passe par chaque cible, dans l'ordre. */
+  lightning(x: number, z: number, targets: { x: number; z: number }[], color: THREE.Color): void {
+    // Beaucoup de cibles : moins de particules pour chacune, mais plus grosses.
+    const many = targets.length > 10;
+    const step = many ? 1.4 : 1;
+    const size = many ? 0.28 : 0.2;
+    this.limit = MAX_PARTICLES + LIGHTNING_RESERVE;
+    this.ring(x, z, 1.4, color, 20, 0.22);
+    let fromX = x;
+    let fromZ = z;
+    for (const to of targets) {
+      const n = Math.max(1, Math.floor(Math.hypot(to.x - fromX, to.z - fromZ) / step));
+      for (let i = 0; i <= n; i++) {
+        this.burst(fromX + ((to.x - fromX) * i) / n, 1.1, fromZ + ((to.z - fromZ) * i) / n, color, many ? 1 : 3, 2.5, size);
+      }
+      this.ring(to.x, to.z, 1.3, color, many ? 5 : 18, many ? size : 0.22);
+      fromX = to.x;
+      fromZ = to.z;
+    }
+    this.limit = MAX_PARTICLES;
   }
 
   /** Texte qui s'élève puis s'efface au-dessus d'un point du monde. */

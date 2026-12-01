@@ -1,6 +1,7 @@
 import { AMULETS, amuletOf } from './amulets';
 import { CATEGORY_LABELS, cosmeticOf, lootableCosmetics, type CosmeticCategory } from './cosmetics';
 import { CHARACTERS, type SaveData } from './meta';
+import { SPECIALS, specialDef } from './specialData';
 import { WEAPONS, weaponDef } from './weaponData';
 
 /** Un coffre à 1000 pièces, ou trois coffres d'un coup pour 2500 pièces. */
@@ -15,8 +16,14 @@ export interface ChestPrices {
 
 export const CHEST_PRICES: ChestPrices = { single: CHEST_PRICE, bundle: CHEST_BUNDLE.price };
 
-/** Répartition du contenu : ~1 % d'arme exclusive, puis amulette, apparence, héros exclusif (5 % en tout) ou pièces. */
-export const CHEST_ODDS = { weapon: 0.01, amulet: 0.38, cosmetic: 0.32, character: 0.05 };
+/** Chance totale de pouvoir spécial exclusif : la somme des chances fixes de chaque pouvoir de coffre (0,5 % chacun). */
+const SPECIAL_ODDS = SPECIALS.reduce((sum, s) => sum + (s.chest ? (s.chestChance ?? 0) : 0), 0);
+
+/**
+ * Répartition du contenu : ~1 % d'arme exclusive, puis amulette, apparence, héros exclusif (5 % en tout), pouvoir
+ * spécial exclusif (~1 % en tout, tranches fixes par pouvoir) ou pièces. Les tranches se lisent dans cet ordre.
+ */
+export const CHEST_ODDS = { weapon: 0.01, amulet: 0.38, cosmetic: 0.32, character: 0.05, special: SPECIAL_ODDS };
 /** Pièces : tranches de montants (de 200 à 10 000), les petites étant les plus fréquentes. */
 export const COIN_TIERS = [
   { weight: 50, min: 200, max: 400 },
@@ -29,7 +36,7 @@ export const COIN_TIERS = [
 
 /**
  * Rareté d'un contenu : elle seule décide du son, du flash et des confettis (deux contenus de même rareté
- * ont donc le même). Mythique : l'arme exclusive (~1 %) ; légendaire : héros exclusif et pièces ≥ 3 000 ;
+ * ont donc le même). Mythique : l'arme exclusive (~1 %) et les pouvoirs spéciaux exclusifs (~1 %) ; légendaire : héros exclusif et pièces ≥ 3 000 ;
  * rare : amulette, apparence et pièces de 1 000 à 3 000 ; commun : pièces en dessous de 1 000.
  */
 export type ChestTier = 'common' | 'rare' | 'legendary' | 'mythic';
@@ -40,6 +47,7 @@ export const COIN_LEGENDARY_FROM = 3000;
 
 export type ChestReward =
   | { type: 'weapon'; id: string }
+  | { type: 'special'; id: string }
   | { type: 'amulet'; id: string }
   | { type: 'cosmetic'; category: CosmeticCategory; id: string }
   | { type: 'character'; id: string }
@@ -55,6 +63,11 @@ export function missingChestWeapons(save: SaveData): string[] {
   return WEAPONS.filter((w) => w.chest && !save.weapons.includes(w.id)).map((w) => w.id);
 }
 
+/** Pouvoirs spéciaux que seuls les coffres donnent, et que le joueur n'a pas encore. */
+export function missingChestSpecials(save: SaveData): string[] {
+  return SPECIALS.filter((s) => s.chest && !save.specials.includes(s.id)).map((s) => s.id);
+}
+
 /** Héros que seuls les coffres donnent, et que le joueur n'a pas encore. */
 export function missingChestCharacters(save: SaveData): string[] {
   return CHARACTERS.filter((c) => c.chest && !save.unlocked.includes(c.id)).map((c) => c.id);
@@ -63,6 +76,20 @@ export function missingChestCharacters(save: SaveData): string[] {
 /** Apparences gagnables que le joueur n'a pas encore. */
 export function missingCosmetics(save: SaveData): { category: CosmeticCategory; id: string }[] {
   return lootableCosmetics().filter((c) => !save.cosmetics[c.category].includes(c.id));
+}
+
+/**
+ * Premier objet rare (exclusif aux coffres) que le joueur n'a pas encore, ou null s'il a tout : l'arme exclusive, puis les pouvoirs
+ * exclusifs, puis les héros exclusifs. Sert au mode dev (« Raretés d'abord »), jamais au tirage de la version publiée.
+ */
+export function nextRareReward(save: SaveData): ChestReward | null {
+  const weapon = missingChestWeapons(save)[0];
+  if (weapon) return { type: 'weapon', id: weapon };
+  const special = missingChestSpecials(save)[0];
+  if (special) return { type: 'special', id: special };
+  const character = missingChestCharacters(save)[0];
+  if (character) return { type: 'character', id: character };
+  return null;
 }
 
 /** Pièces gagnées : montant tiré dans une tranche, les petites tranches étant les plus fréquentes. */
@@ -92,6 +119,19 @@ export function rollChest(save: SaveData, rng: Rng): ChestReward {
   } else if (roll < CHEST_ODDS.weapon + CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character) {
     const characters = missingChestCharacters(save);
     if (characters.length > 0) return { type: 'character', id: pick(characters, rng) };
+  } else if (roll < CHEST_ODDS.weapon + CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character + CHEST_ODDS.special) {
+    // Une tranche fixe par pouvoir exclusif (0,5 % chacun) : un pouvoir déjà obtenu ne ressort pas, sa tranche donne des pièces
+    // (l'autre pouvoir ne voit pas sa chance doubler).
+    let slice = roll - (CHEST_ODDS.weapon + CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character);
+    for (const s of SPECIALS) {
+      if (!s.chest) continue;
+      const chance = s.chestChance ?? 0;
+      if (slice < chance) {
+        if (!save.specials.includes(s.id)) return { type: 'special', id: s.id };
+        break;
+      }
+      slice -= chance;
+    }
   }
   return { type: 'coins', amount: rollCoins(rng) };
 }
@@ -101,6 +141,9 @@ export function applyReward(save: SaveData, reward: ChestReward): void {
   switch (reward.type) {
     case 'weapon':
       if (!save.weapons.includes(reward.id)) save.weapons.push(reward.id);
+      break;
+    case 'special':
+      if (!save.specials.includes(reward.id)) save.specials.push(reward.id);
       break;
     case 'amulet':
       save.amulets[reward.id] = (save.amulets[reward.id] ?? 0) + 1;
@@ -136,11 +179,12 @@ export function formatChance(chance: number): string {
  * ce qui est annoncé est donc toujours ce qui se passe. Les mêmes pour un coffre seul ou pour un lot de trois.
  */
 export function chestOddsTable(): OddsRow[] {
-  const coins = 1 - CHEST_ODDS.weapon - CHEST_ODDS.amulet - CHEST_ODDS.cosmetic - CHEST_ODDS.character;
+  const coins = 1 - CHEST_ODDS.weapon - CHEST_ODDS.amulet - CHEST_ODDS.cosmetic - CHEST_ODDS.character - CHEST_ODDS.special;
   const weight = COIN_TIERS.reduce((sum, t) => sum + t.weight, 0);
   return [
-    // Pas de nom : le joueur découvre l'arme et le héros en ouvrant le coffre.
+    // Pas de nom : le joueur découvre l'arme, le pouvoir et le héros en ouvrant le coffre.
     { label: 'Arme exclusive', chance: CHEST_ODDS.weapon },
+    { label: 'Pouvoir spécial exclusif', chance: CHEST_ODDS.special },
     { label: 'Héros exclusif', chance: CHEST_ODDS.character },
     { label: 'Amulette', chance: CHEST_ODDS.amulet },
     { label: 'Apparence', chance: CHEST_ODDS.cosmetic },
@@ -151,7 +195,7 @@ export function chestOddsTable(): OddsRow[] {
 
 /** Précision affichée sous le tableau : un contenu déjà obtenu ne ressort jamais. */
 export const CHEST_ODDS_NOTE =
-  'Un coffre contient une seule chose. Un contenu déjà obtenu (arme, héros, apparence) ne ressort jamais : le tirage donne alors autre chose (amulette ou pièces). Les chances sont les mêmes pour un coffre seul et pour un lot de trois.';
+  'Un coffre contient une seule chose. Un contenu déjà obtenu (arme, pouvoir, héros, apparence) ne ressort jamais : le tirage donne alors autre chose (amulette ou pièces). Les chances sont les mêmes pour un coffre seul et pour un lot de trois.';
 
 /** Prix d'une ouverture de `count` coffres (1 ou le lot), ou null si ce n'est pas une offre. */
 export function chestPrice(count: number, prices: ChestPrices = CHEST_PRICES): number | null {
@@ -163,14 +207,15 @@ export function chestPrice(count: number, prices: ChestPrices = CHEST_PRICES): n
 /**
  * Ouvre `count` coffres : débite le prix, tire puis range chaque contenu (l'un après l'autre : un contenu
  * déjà obtenu ne peut pas ressortir). Renvoie null, sans rien changer, si l'offre n'existe pas ou si l'or manque.
+ * Avec `rareFirst` (mode dev seulement), chaque coffre donne le premier objet rare manquant tant qu'il en reste, puis le tirage normal.
  */
-export function openChests(save: SaveData, count: number, rng: Rng, prices: ChestPrices = CHEST_PRICES): ChestReward[] | null {
+export function openChests(save: SaveData, count: number, rng: Rng, prices: ChestPrices = CHEST_PRICES, options: { rareFirst?: boolean } = {}): ChestReward[] | null {
   const price = chestPrice(count, prices);
   if (price === null || save.gold < price) return null;
   save.gold -= price;
   const rewards: ChestReward[] = [];
   for (let i = 0; i < count; i++) {
-    const reward = rollChest(save, rng);
+    const reward = (options.rareFirst ? nextRareReward(save) : null) ?? rollChest(save, rng);
     applyReward(save, reward);
     rewards.push(reward);
   }
@@ -190,25 +235,35 @@ export function rewardView(reward: ChestReward): {
   switch (reward.type) {
     case 'weapon': {
       const w = weaponDef(reward.id);
-      return { icon: w?.icon ?? '🎁', title: w?.name ?? reward.id, subtitle: 'Arme exclusive aux coffres', label: 'Nouvelle arme secrète !', tier: 'mythic' };
+      return { icon: w?.icon ?? '{gift}', title: w?.name ?? reward.id, subtitle: 'Arme exclusive aux coffres', label: 'Nouvelle arme secrète !', tier: 'mythic' };
+    }
+    case 'special': {
+      const s = specialDef(reward.id);
+      return {
+        icon: s?.icon ?? '{gift}',
+        title: s?.name ?? reward.id,
+        subtitle: `Pouvoir exclusif aux coffres · ${s?.desc ?? ''}`,
+        label: 'Nouveau pouvoir spécial !',
+        tier: 'mythic',
+      };
     }
     case 'amulet': {
       const a = amuletOf(reward.id);
-      return { icon: a?.icon ?? '🧿', title: a?.name ?? reward.id, subtitle: `${a?.describe(1) ?? ''} · une seule partie`, label: 'Amulette', tier: 'rare' };
+      return { icon: a?.icon ?? '{gift}', title: a?.name ?? reward.id, subtitle: `${a?.describe(1) ?? ''} · une seule partie`, label: 'Amulette', tier: 'rare' };
     }
     case 'cosmetic': {
       const c = cosmeticOf(reward.category, reward.id);
-      return { icon: '🎨', title: c?.name ?? reward.id, subtitle: CATEGORY_LABELS[reward.category], label: 'Nouvelle apparence', tier: 'rare' };
+      return { icon: '{palette}', title: c?.name ?? reward.id, subtitle: CATEGORY_LABELS[reward.category], label: 'Nouvelle apparence', tier: 'rare' };
     }
     case 'character': {
       const c = CHARACTERS.find((h) => h.id === reward.id);
-      return { icon: '👑', title: c?.name ?? reward.id, subtitle: `Héros exclusif aux coffres · ${c?.desc ?? ''}`, label: 'Nouveau héros !', tier: 'legendary' };
+      return { icon: '{crown}', title: c?.name ?? reward.id, subtitle: `Héros exclusif aux coffres · ${c?.desc ?? ''}`, label: 'Nouveau héros !', tier: 'legendary' };
     }
     case 'coins': {
       // Moins de 1 000 : commun ; de 1 000 à 3 000 : rare ; 3 000 et plus : légendaire (jackpot).
       const tier: ChestTier = reward.amount >= COIN_LEGENDARY_FROM ? 'legendary' : reward.amount >= COIN_RARE_FROM ? 'rare' : 'common';
       const subtitle = tier === 'legendary' ? 'Un énorme trésor !' : tier === 'rare' ? 'Un beau trésor' : 'Un petit trésor';
-      return { icon: '🪙', title: `${reward.amount} pièces`, subtitle, label: tier === 'legendary' ? 'Jackpot !' : 'Pièces', tier, amount: reward.amount };
+      return { icon: '{coin}', title: `${reward.amount} pièces`, subtitle, label: tier === 'legendary' ? 'Jackpot !' : 'Pièces', tier, amount: reward.amount };
     }
   }
 }

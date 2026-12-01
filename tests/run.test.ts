@@ -14,6 +14,8 @@ import {
   LEGEND_TIME,
   MAX_BOSSES,
   LEVEL_HEAL,
+  LEVEL_BONUS_DAMAGE,
+  offersCard,
   SPECIAL_COST,
   SPECIAL_DAMAGE,
   SPECIAL_RADIUS,
@@ -52,7 +54,9 @@ describe('Run : simulation complète', () => {
         for (const e of run.enemies.list) expect(Number.isFinite(e.x) && Number.isFinite(e.z)).toBe(true);
       },
     });
-  });
+    // Plus d'un million de vérifications (300 ennemis × 3 600 pas) : le délai par défaut (5 s) ne tient pas quand plusieurs
+    // fichiers de tests tournent en parallèle.
+  }, 30000);
 
   it('se termine quand le héros immobile est submergé', () => {
     const run = makeRun();
@@ -288,7 +292,11 @@ describe('Run : niveau 100 et mode Légende', () => {
     expect(run.level).toBeGreaterThan(LEGEND_LEVEL);
     expect(starts).toBe(1);
     expect(run.legendTime).toBe(0);
-    // Au-delà, les niveaux proposent de nouveau des cartes.
+    // Au-delà, le rythme normal reprend : pas de carte au niveau 101 (impair), une carte au niveau 102 (pair).
+    expect(run.pendingChoices).toBeNull();
+    run.xp = run.xpNeeded;
+    run.update(0.016, STILL);
+    expect(run.level).toBe(LEGEND_LEVEL + 2);
     expect(run.pendingChoices).not.toBeNull();
   });
 
@@ -373,6 +381,26 @@ describe('Run : vagues de boss', () => {
     expect(waves.map(([w]) => w)).toEqual([1, 2, 3, 4, 5, 6]);
     // 1, 2, 3, 4 puis plafonné à MAX_BOSSES.
     expect(waves.map(([, c]) => c)).toEqual([1, 2, 3, 4, MAX_BOSSES, MAX_BOSSES]);
+  });
+
+  it('compte les boss tués à part des ennemis ordinaires, et repart de zéro à chaque partie', () => {
+    const run = makeRun();
+    run.time = BOSS_INTERVAL - 0.1;
+    advance(run, 0.5);
+    expect(run.bossKills).toBe(0);
+    bosses(run)[0].hp = 0;
+    advance(run, 0.1);
+    expect(run.bossKills).toBe(1);
+    // Un boss compte aussi dans le total des ennemis tués ; un ennemi ordinaire ne compte pas comme boss.
+    expect(run.kills).toBeGreaterThanOrEqual(1);
+    const ordinary = run.enemies.list.find((e) => !e.boss);
+    if (ordinary) {
+      ordinary.hp = 0;
+      advance(run, 0.1);
+      expect(run.bossKills).toBe(1);
+    }
+    run.reset(run.player.stats, {});
+    expect(run.bossKills).toBe(0);
   });
 
   it('ne dépasse jamais le plafond de boss simultanés, et reprend quand l’un meurt', () => {
@@ -500,8 +528,8 @@ describe('Run : attaque spéciale', () => {
   });
 
   it('blesse et repousse les ennemis dans le rayon, pas au-delà', () => {
-    const casts: number[][] = [];
-    const run = makeRun({ onSpecial: (x, z, radius) => casts.push([x, z, radius]) });
+    const casts: (string | number)[][] = [];
+    const run = makeRun({ onSpecial: (cast) => casts.push([cast.id, cast.x, cast.z, cast.radius]) });
     const inside = placeEnemy(run.enemies, 8, 0, enemyType('orc'));
     const outside = placeEnemy(run.enemies, 6 + SPECIAL_RADIUS + 3, 0, enemyType('orc'));
     run.charge = 1;
@@ -511,7 +539,7 @@ describe('Run : attaque spéciale', () => {
     expect(inside.x).toBeGreaterThan(8);
     expect(outside.hp).toBe(outside.type.hp);
     expect(run.charge).toBe(0);
-    expect(casts).toEqual([[6, 0, SPECIAL_RADIUS]]);
+    expect(casts).toEqual([['blast', 6, 0, SPECIAL_RADIUS]]);
   });
 
   it('se recharge en tuant des ennemis et prévient quand elle est prête', () => {
@@ -670,5 +698,91 @@ describe('Run : gains et remise à zéro', () => {
     expect(run.weapons.owned).toEqual(['rifle']);
     expect(run.player.hp).toBe(150);
     expect(run.player.x).toBe(0);
+  });
+});
+
+describe('Run : rythme des cartes d\'amélioration et bonus de dégâts', () => {
+  /** Monte d'un niveau, prend la première carte proposée s'il y en a une, et renvoie si une carte a été proposée. */
+  const levelUp = (run: ReturnType<typeof makeRun>): boolean => {
+    run.xp = run.xpNeeded;
+    run.update(0.001, STILL);
+    const offered = run.pendingChoices !== null;
+    if (run.pendingChoices) run.choose(run.pendingChoices[0]);
+    return offered;
+  };
+  const sturdy = () => {
+    const run = makeRun();
+    run.player.stats.maxHp = 1000;
+    run.player.hp = 1000;
+    return run;
+  };
+
+  it('propose une carte à chaque niveau jusqu\'au 6, puis aux niveaux pairs seulement', () => {
+    for (let level = 2; level <= 6; level++) expect(offersCard(level), String(level)).toBe(true);
+    for (const level of [7, 9, 11, 49, 51, 99]) expect(offersCard(level), String(level)).toBe(false);
+    for (const level of [8, 10, 12, 50, 60, 100]) expect(offersCard(level), String(level)).toBe(true);
+  });
+
+  it('propose les 27 cartes aux niveaux prévus, la dernière au niveau 50, puis plus aucune', () => {
+    const run = sturdy();
+    const cardLevels: number[] = [];
+    for (let level = 2; level <= 70; level++) if (levelUp(run)) cardLevels.push(level);
+    const expected = [2, 3, 4, 5, 6];
+    for (let level = 8; level <= 50; level += 2) expected.push(level);
+    expect(expected).toHaveLength(27);
+    expect(cardLevels).toEqual(expected);
+  });
+
+  it('rend 10 % des PV à chaque niveau, avec ou sans carte', () => {
+    const run = sturdy();
+    for (let level = 2; level <= 60; level++) {
+      run.player.hp = 100;
+      run.xp = run.xpNeeded;
+      run.update(0.001, STILL);
+      // Le soin est donné à la montée de niveau, avant le choix d'une carte (qui peut changer les PV max).
+      expect(run.player.hp, String(level)).toBeCloseTo(100 + run.player.stats.maxHp * LEVEL_HEAL, 1);
+      if (run.pendingChoices) run.choose(run.pendingChoices[0]);
+    }
+  });
+
+  it('ne donne aucun bonus tant qu\'il reste des cartes, puis +1 % de dégâts de base par niveau, additif', () => {
+    const bonuses: number[] = [];
+    const run = makeRun({ onLevelBonus: (percent) => bonuses.push(percent) });
+    run.player.stats.maxHp = run.player.hp = 1000;
+    for (let level = 2; level <= 50; level++) levelUp(run);
+    expect(bonuses).toEqual([]);
+    expect(run.levelBonus).toBe(0);
+    const damage = run.player.stats.damage;
+    const maxHp = run.player.stats.maxHp;
+    for (let level = 51; level <= 60; level++) levelUp(run);
+    expect(bonuses).toEqual(Array(10).fill(LEVEL_BONUS_DAMAGE * 100));
+    expect(run.levelBonus).toBe(10);
+    // Additif : dix niveaux de bonus font +10 % des dégâts d'avant (pas 1,01^10).
+    expect(run.player.stats.damage).toBeCloseTo(damage * 1.1, 9);
+    // Rien d'autre n'a changé.
+    expect(run.player.stats.maxHp).toBe(maxHp);
+  });
+
+  it('se combine avec les autres modificateurs de dégâts sans les écraser, y compris le mode Légende', () => {
+    const run = sturdy();
+    for (let level = 2; level <= 55; level++) levelUp(run);
+    expect(run.levelBonus).toBe(5);
+    run.player.stats.damage *= 1.5; // une carte, la boutique ou une amulette
+    const before = run.player.stats.damage;
+    levelUp(run); // 56 : sixième niveau de bonus
+    expect(run.player.stats.damage).toBeCloseTo((before * 1.06) / 1.05, 9);
+    const legend = run as unknown as { startLegend(): void; endLegend(): void };
+    const withBonus = run.player.stats.damage;
+    legend.startLegend();
+    legend.endLegend();
+    expect(run.player.stats.damage).toBeCloseTo(withBonus, 9);
+  });
+
+  it('repart de zéro à chaque partie', () => {
+    const run = sturdy();
+    for (let level = 2; level <= 55; level++) levelUp(run);
+    expect(run.levelBonus).toBe(5);
+    run.reset();
+    expect(run.levelBonus).toBe(0);
   });
 });

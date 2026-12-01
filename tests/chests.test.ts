@@ -11,6 +11,7 @@ import {
   chestPrice,
   formatChance,
   missingChestCharacters,
+  missingChestSpecials,
   missingChestWeapons,
   missingCosmetics,
   openChests,
@@ -35,6 +36,7 @@ import {
 } from '../src/meta';
 import { baseStats } from '../src/player';
 import { random, resetRandom, seedRandom } from '../src/rng';
+import { SPECIALS } from '../src/specialData';
 import { WEAPONS } from '../src/weaponData';
 
 beforeEach(() => seedRandom(77));
@@ -174,6 +176,51 @@ describe('Contenu des coffres', () => {
     expect(cosmetic).toMatchObject({ type: 'cosmetic' });
     expect(cosmetic).toEqual({ type: 'cosmetic', ...lootableCosmetics()[0] });
     expect(rollChest(defaultSave(), dice(0.95, 0.3, 0.5)).type).toBe('coins');
+  });
+
+  it('donne la Ruée avec 0,5 % de chances et le Rayon dévastateur avec 0,5 % (tranches fixes, juste après les héros)', () => {
+    expect(missingChestSpecials(defaultSave())).toEqual(['dash', 'beam']);
+    // Tranche des pouvoirs : de 0,76 à 0,77. Les premiers 0,5 % sont la Ruée, les suivants le Rayon.
+    expect(rollChest(defaultSave(), dice(0.7625, 0))).toEqual({ type: 'special', id: 'dash' });
+    expect(rollChest(defaultSave(), dice(0.7675, 0))).toEqual({ type: 'special', id: 'beam' });
+    expect(rollChest(defaultSave(), dice(0.7725, 0.3, 0.5)).type).toBe('coins');
+    expect(rollChest(defaultSave(), dice(0.7575, 0.3, 0.5)).type).not.toBe('special');
+  });
+
+  it('un pouvoir déjà obtenu ne ressort jamais : sa tranche donne des pièces, sans doubler la chance de l’autre', () => {
+    const save = defaultSave();
+    save.specials.push('dash');
+    expect(missingChestSpecials(save)).toEqual(['beam']);
+    expect(rollChest(save, dice(0.7625, 0.3, 0.5)).type).toBe('coins');
+    // L'autre pouvoir garde sa tranche de 0,5 %, ni plus ni moins.
+    expect(rollChest(save, dice(0.7675, 0)).type).toBe('special');
+    expect(rollChest(save, dice(0.7725, 0.3, 0.5)).type).toBe('coins');
+    save.specials.push('beam');
+    expect(missingChestSpecials(save)).toEqual([]);
+    expect(rollChest(save, dice(0.7675, 0.3, 0.5)).type).toBe('coins');
+  });
+
+  it('range le pouvoir trouvé dans la sauvegarde sans le choisir, et sans doublon', () => {
+    const save = defaultSave();
+    applyReward(save, { type: 'special', id: 'beam' });
+    applyReward(save, { type: 'special', id: 'beam' });
+    expect(save.specials).toEqual(['blast', 'beam']);
+    expect(save.special).toBe('blast');
+  });
+
+  it('chaque pouvoir de coffre sort environ une fois sur 200, et la carte est mythique', () => {
+    const n = 200000;
+    const found: Record<string, number> = { dash: 0, beam: 0 };
+    for (let i = 0; i < n; i++) {
+      const reward = rollChest(defaultSave(), random);
+      if (reward.type === 'special') found[reward.id]++;
+    }
+    for (const id of ['dash', 'beam']) expect(found[id] / n, id).toBeGreaterThan(0.0035);
+    for (const id of ['dash', 'beam']) expect(found[id] / n, id).toBeLessThan(0.0065);
+    const view = rewardView({ type: 'special', id: 'dash' });
+    expect(view).toMatchObject({ title: 'Ruée', label: 'Nouveau pouvoir spécial !', tier: 'mythic' });
+    expect(view.icon.startsWith('<svg')).toBe(true);
+    expect(view.subtitle).toContain('Pouvoir exclusif aux coffres');
   });
 
   it('donne Pirate ou Lis avec 5 % de chances, jamais deux fois le même', () => {
@@ -568,7 +615,9 @@ describe('Probabilités affichées', () => {
     expect(chance('Héros')).toBeCloseTo(CHEST_ODDS.character);
     expect(chance('Amulette')).toBeCloseTo(CHEST_ODDS.amulet);
     expect(chance('Apparence')).toBeCloseTo(CHEST_ODDS.cosmetic);
-    expect(chance('Pièces')).toBeCloseTo(0.24);
+    expect(chance('Pouvoir')).toBeCloseTo(CHEST_ODDS.special);
+    expect(CHEST_ODDS.special).toBeCloseTo(0.01);
+    expect(chance('Pièces')).toBeCloseTo(0.23);
   });
 
   it('détaille les pièces par tranche, pour un total égal à la ligne « Pièces »', () => {
@@ -578,25 +627,27 @@ describe('Probabilités affichées', () => {
     expect(coinRows[0].chance).toBeGreaterThan(coinRows[coinRows.length - 1].chance);
   });
 
-  it('ne révèle pas le nom de l’arme ni des héros exclusifs : le joueur les découvre dans le coffre', () => {
+  it('ne révèle pas le nom de l’arme, des pouvoirs ni des héros exclusifs : le joueur les découvre dans le coffre', () => {
     expect(main[0].label).toBe('Arme exclusive');
-    expect(main[1].label).toBe('Héros exclusif');
+    expect(main[1].label).toBe('Pouvoir spécial exclusif');
+    expect(main[2].label).toBe('Héros exclusif');
     const text = table.map((row) => row.label).join(' ');
-    for (const name of [...WEAPONS.filter((w) => w.chest), ...CHARACTERS.filter((c) => c.chest)].map((x) => x.name)) {
+    for (const name of [...WEAPONS.filter((w) => w.chest), ...SPECIALS.filter((p) => p.chest), ...CHARACTERS.filter((c) => c.chest)].map((x) => x.name)) {
       expect(text).not.toContain(name);
     }
   });
 
   it('correspond à ce que donnent vraiment les coffres sur un grand nombre de tirages', () => {
     const n = 60000;
-    const counts: Record<string, number> = { weapon: 0, character: 0, amulet: 0, cosmetic: 0, coins: 0 };
+    const counts: Record<string, number> = { weapon: 0, special: 0, character: 0, amulet: 0, cosmetic: 0, coins: 0 };
     for (let i = 0; i < n; i++) counts[rollChest(defaultSave(), random).type]++;
     const expected: Record<string, number> = {
       weapon: main[0].chance,
-      character: main[1].chance,
-      amulet: main[2].chance,
-      cosmetic: main[3].chance,
-      coins: main[4].chance,
+      special: main[1].chance,
+      character: main[2].chance,
+      amulet: main[3].chance,
+      cosmetic: main[4].chance,
+      coins: main[5].chance,
     };
     for (const type of Object.keys(counts)) expect(Math.abs(counts[type] / n - expected[type]), type).toBeLessThan(0.01);
   });
@@ -607,5 +658,6 @@ describe('Probabilités affichées', () => {
     expect(formatChance(0.0005)).toBe('0,05 %');
     expect(formatChance(0.01)).toBe('1 %');
     expect(CHEST_ODDS_NOTE).toContain('déjà obtenu');
+    expect(CHEST_ODDS_NOTE).toContain('pouvoir');
   });
 });

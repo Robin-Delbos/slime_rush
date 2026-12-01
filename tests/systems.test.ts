@@ -14,6 +14,7 @@ import {
   BOSS_WALK_TIME,
   ENEMY_TYPES,
   enemyDamageScale,
+  type Enemy,
 } from '../src/enemies';
 import { Pickups } from '../src/pickups';
 import { Player, baseStats } from '../src/player';
@@ -22,7 +23,7 @@ import { Effects } from '../src/effects';
 import { MINE_SPACING, Weapons } from '../src/weapons';
 import { WEAPONS, weaponDef } from '../src/weaponData';
 import { ARENA } from '../src/world';
-import { STILL, enemyType, makeArena, placeEnemy } from './helpers';
+import { STILL, enemyType, makeArena, makeRun, placeEnemy } from './helpers';
 
 beforeEach(() => seedRandom(7));
 afterEach(() => resetRandom());
@@ -86,6 +87,10 @@ describe('Enemies', () => {
     for (let i = 0; i < 400; i++) late.add(enemies.spawn(600, 0, 0).type.id);
     // Les boss n'apparaissent jamais au hasard : seulement par vagues.
     expect([...late].sort()).toEqual(ENEMY_TYPES.filter((t) => !t.boss).map((t) => t.id).sort());
+  });
+
+  it('connaît quatre ennemis ordinaires et deux boss, qui foncent tous au contact', () => {
+    expect(ENEMY_TYPES.map((t) => t.id)).toEqual(['slime', 'bat', 'orc', 'skull', 'boss-orc', 'boss-skull']);
   });
 
   describe('boss', () => {
@@ -501,7 +506,7 @@ describe('Weapons', () => {
       let shots = 0;
       s.weapons.onShoot = () => shots++;
       placeEnemy(s.enemies, 6, 0, enemyType('orc'));
-      advance(s.weapons, s, 0.55 * 4 + 0.1);
+      advance(s.weapons, s, 0.6 * 4 + 0.1);
       expect(shots).toBe(5);
     });
 
@@ -511,36 +516,55 @@ describe('Weapons', () => {
         s.player.stats.cooldown = cooldown;
         let shots = 0;
         s.weapons.onShoot = () => shots++;
-        placeEnemy(s.enemies, 6, 0, enemyType('orc'));
+        placeEnemy(s.enemies, 6, 0, enemyType('orc')).hp = 1e9;
         advance(s.weapons, s, 2);
         return shots;
       };
       expect(shotsIn(0.5)).toBeGreaterThan(shotsIn(1) * 1.6);
     });
 
-    it('tire plusieurs projectiles au niveau 2', () => {
-      const s = setup();
-      s.weapons.levelUp('rifle');
-      placeEnemy(s.enemies, 8, 0);
-      s.weapons.update(STEP, 0, s.player, s.enemies);
-      expect(s.weapons.shotCount).toBe(2);
+    it('tire une balle, deux dès le niveau 2, trois à partir du niveau 5', () => {
+      for (const [level, balls] of [[1, 1], [2, 2], [4, 2], [5, 3], [6, 3]]) {
+        const s = setup();
+        for (let i = 1; i < level; i++) s.weapons.levelUp('rifle');
+        placeEnemy(s.enemies, 8, 0);
+        s.weapons.update(STEP, 0, s.player, s.enemies);
+        expect(s.weapons.shotCount, `niveau ${level}`).toBe(balls);
+      }
     });
 
-    it('s’arrête au premier ennemi, et traverse au niveau 5', () => {
-      const blocked = setup();
-      const front = placeEnemy(blocked.enemies, 4, 0);
-      const back = placeEnemy(blocked.enemies, 6, 0);
-      advance(blocked.weapons, blocked, 0.5);
-      expect(front.hp).toBeLessThanOrEqual(0);
-      expect(back.hp).toBe(back.type.hp);
+    it('traverse deux ennemis dès le niveau 1, avec les mêmes dégâts pour chacun', () => {
+      const s = setup();
+      const line = [3, 5, 7, 9].map((x) => placeEnemy(s.enemies, x, 0));
+      for (const e of line) e.hp = 1000;
+      advance(s.weapons, s, 0.54);
+      const full = s.player.stats.damage * weaponDef('rifle')!.levels[0].damage;
+      const taken = line.map((e) => 1000 - e.hp);
+      expect(taken).toEqual([full, full, full, 0].map((v) => expect.closeTo(v)));
+    });
 
-      const piercing = setup();
-      for (let i = 0; i < 4; i++) piercing.weapons.levelUp('rifle');
-      const first = placeEnemy(piercing.enemies, 4, 0);
-      const second = placeEnemy(piercing.enemies, 6, 0);
-      advance(piercing.weapons, piercing, 0.5);
-      expect(first.hp).toBeLessThanOrEqual(0);
-      expect(second.hp).toBeLessThanOrEqual(0);
+    it('traverse au plus quatre ennemis au niveau 6', () => {
+      const s = setup();
+      for (let i = 1; i < 6; i++) s.weapons.levelUp('rifle');
+      // À partir de 5 de distance, les balles latérales passent à côté : seule la balle centrale suit la file.
+      const line = [5, 5.9, 6.8, 7.7, 8.6, 9.5].map((x) => placeEnemy(s.enemies, x, 0));
+      for (const e of line) e.hp = 1000;
+      advance(s.weapons, s, 0.55);
+      expect(line.map((e) => e.hp < 1000)).toEqual([true, true, true, true, true, false]);
+    });
+
+    it('porte à 12, et pas au-delà, même en traversant', () => {
+      const near = setup();
+      placeEnemy(near.enemies, 11.6, 0);
+      near.weapons.update(STEP, 0, near.player, near.enemies);
+      expect(near.weapons.shotCount).toBe(1);
+
+      const s = setup();
+      for (let i = 1; i < 6; i++) s.weapons.levelUp('rifle');
+      placeEnemy(s.enemies, 6, 0).hp = 1e9;
+      const far = placeEnemy(s.enemies, 13.2, 0);
+      advance(s.weapons, s, 2);
+      expect(far.hp).toBe(far.maxHp);
     });
 
     it('inflige les dégâts du héros multipliés par ceux du niveau', () => {
@@ -548,44 +572,19 @@ describe('Weapons', () => {
       s.player.stats.damage = 3;
       const e = placeEnemy(s.enemies, 6, 0, enemyType('orc'));
       advance(s.weapons, s, 0.5);
-      expect(e.hp).toBeCloseTo(e.type.hp - 3);
-    });
-  });
-
-  describe('Gardiens', () => {
-    it('blessent au contact, pas plus d’une fois par délai', () => {
-      const s = setup('orbs');
-      // À t=0 un orbe se trouve en (2.4, 0).
-      const orc = placeEnemy(s.enemies, 2.4, 0, enemyType('orc'));
-      s.weapons.update(STEP, 0, s.player, s.enemies);
-      const afterFirst = orc.hp;
-      expect(afterFirst).toBeLessThan(orc.type.hp);
-      s.weapons.update(STEP, 0, s.player, s.enemies);
-      expect(orc.hp).toBe(afterFirst);
-    });
-
-    it('ne blessent pas ce qui est hors de l’orbite', () => {
-      const s = setup('orbs');
-      const far = placeEnemy(s.enemies, 6, 0, enemyType('orc'));
-      advance(s.weapons, s, 1);
-      expect(far.hp).toBe(far.type.hp);
-    });
-
-    it('gagnent des orbes et une orbite plus large avec les niveaux', () => {
-      const levels = weaponDef('orbs')!.levels;
-      expect(levels[1].count).toBeGreaterThan(levels[0].count);
-      expect(levels[3].area).toBeGreaterThan(levels[0].area);
+      expect(e.hp).toBeCloseTo(e.type.hp - 3 * weaponDef('rifle')!.levels[0].damage);
     });
   });
 
   describe('Aura ardente', () => {
-    it('blesse et repousse les ennemis proches, pas les lointains', () => {
+    it.each([true, false])('blesse les ennemis proches sans les déplacer, pas les lointains (héros en mouvement : %s)', (moving) => {
       const s = setup('aura');
-      const near = placeEnemy(s.enemies, 2, 0, enemyType('orc'));
+      s.player.moving = moving;
+      const near = placeEnemy(s.enemies, 2, 1, enemyType('orc'));
       const far = placeEnemy(s.enemies, 8, 0, enemyType('orc'));
       s.weapons.update(STEP, 0, s.player, s.enemies);
-      expect(near.hp).toBeLessThan(near.type.hp);
-      expect(near.x).toBeGreaterThan(2);
+      expect(near.hp).toBeCloseTo(near.type.hp - s.player.stats.damage * weaponDef('aura')!.levels[0].damage);
+      expect([near.x, near.z]).toEqual([2, 1]);
       expect(far.hp).toBe(far.type.hp);
     });
 
@@ -610,7 +609,7 @@ describe('Weapons', () => {
 
     it('s’élargit avec les niveaux', () => {
       const s = setup('aura');
-      const e = placeEnemy(s.enemies, 4.2, 0, enemyType('orc'));
+      const e = placeEnemy(s.enemies, 4.8, 0, enemyType('orc'));
       s.weapons.update(STEP, 0, s.player, s.enemies);
       expect(e.hp).toBe(e.type.hp);
       s.weapons.levelUp('aura');
@@ -619,29 +618,124 @@ describe('Weapons', () => {
     });
   });
 
-  describe('Lance', () => {
-    it('transperce tous les ennemis alignés', () => {
+  describe('Trident', () => {
+    const tridentAt = (level: number) => {
       const s = setup('spear');
-      const line = [4, 7, 10].map((x) => placeEnemy(s.enemies, x, 0));
-      advance(s.weapons, s, 0.6);
-      for (const e of line) expect(e.hp, `ennemi en x=${e.x}`).toBeLessThanOrEqual(0);
+      for (let i = 1; i < level; i++) s.weapons.levelUp('spear');
+      return s;
+    };
+    /** Un seul lancer (les suivants sont repoussés), suivi jusqu'au bout ; les ennemis gardent leur place. */
+    function oneThrow(s: ReturnType<typeof setup>): number {
+      let hits = 0;
+      s.enemies.onHit = () => hits++;
+      const places = s.enemies.list.map((e) => ({ e, x: e.x, z: e.z }));
+      for (let t = 0; t < 0.6; t += STEP) {
+        s.weapons.update(STEP, t, s.player, s.enemies);
+        for (const p of places) [p.e.x, p.e.z] = [p.x, p.z];
+      }
+      return hits;
+    }
+
+    type Prong = { vx: number; vz: number; radius: number };
+    const thrown = (s: ReturnType<typeof setup>) => (s.weapons as unknown as { shots: Prong[] }).shots;
+
+    it.each([
+      [1, [0]],
+      [2, [-0.15, 0.15]],
+      [4, [-0.15, 0.15]],
+      [5, [-0.3, 0, 0.3]],
+      [6, [-0.3, 0, 0.3]],
+    ])('lance au niveau %i des tridents de 1,6 de large en éventail', (level, angles) => {
+      const s = tridentAt(level as number);
+      placeEnemy(s.enemies, 6, 0);
+      s.weapons.update(STEP, 0, s.player, s.enemies);
+      const seen = thrown(s).map((p) => Math.atan2(p.vz, p.vx)).sort((a, b) => a - b);
+      expect(seen).toEqual((angles as number[]).map((a) => expect.closeTo(a)));
+      for (const p of thrown(s)) expect(p.radius).toBeCloseTo(0.8);
     });
 
-    it('part de plus loin que la carabine et recharge lentement', () => {
-      const s = setup('spear');
+    it('touche par sa largeur un ennemi à côté de l’axe, qu’une balle manque', () => {
+      const aside = (weapon: string) => {
+        const s = setup(weapon);
+        placeEnemy(s.enemies, 4, 0).hp = 1000;
+        const e = placeEnemy(s.enemies, 6, 1.2);
+        e.hp = 1000;
+        advance(s.weapons, s, 0.5);
+        return e.hp < 1000;
+      };
+      expect([aside('spear'), aside('rifle')]).toEqual([true, false]);
+    });
+
+    it('peut toucher un ennemi large avec chacun de ses trois tridents', () => {
+      const s = tridentAt(6);
+      placeEnemy(s.enemies, 5, 0, enemyType('boss-orc')).hp = 1e9;
+      expect(oneThrow(s)).toBe(3);
+    });
+
+    it.each([[1, 2], [6, 3]])('au niveau %i, un trident touche au plus %i ennemis d’une file', (level, expected) => {
+      const s = tridentAt(level);
+      // À partir de 5 de distance, les tridents latéraux passent à côté de la file.
+      for (const x of [5, 5.9, 6.8, 7.7, 8.6]) placeEnemy(s.enemies, x, 0).hp = 1e9;
+      expect(oneThrow(s)).toBe(expected);
+    });
+
+    it('inflige les mêmes dégâts à chaque ennemi traversé', () => {
+      const s = tridentAt(6);
+      const line = [5, 5.9, 6.8].map((x) => placeEnemy(s.enemies, x, 0));
+      for (const e of line) e.hp = 1000;
+      oneThrow(s);
+      const full = s.player.stats.damage * weaponDef('spear')!.levels[5].damage;
+      expect(line.map((e) => 1000 - e.hp)).toEqual([full, full, full].map((v) => expect.closeTo(v)));
+    });
+
+    it('a une portée de 10, plus courte que la carabine, et recharge lentement', () => {
+      const s = tridentAt(1);
       let throws = 0;
       s.weapons.onShoot = () => throws++;
-      placeEnemy(s.enemies, 13, 0, enemyType('orc'));
-      advance(s.weapons, s, 1.4);
+      placeEnemy(s.enemies, 11, 0);
+      advance(s.weapons, s, 1);
+      expect(throws).toBe(0);
+      const near = placeEnemy(s.enemies, 9.6, 0, enemyType('orc'));
+      near.hp = 1e9;
+      // Un lancer toutes les 1,4 s au niveau 1.
+      advance(s.weapons, s, 1.5);
       expect(throws).toBe(2);
     });
 
-    it('lance plusieurs lances à partir du niveau 4', () => {
-      const s = setup('spear');
-      for (let i = 0; i < 3; i++) s.weapons.levelUp('spear');
-      placeEnemy(s.enemies, 8, 0, enemyType('orc'));
-      s.weapons.update(STEP, 0, s.player, s.enemies);
-      expect(s.weapons.shotCount).toBe(2);
+    it('ne porte pas au-delà de 10', () => {
+      const s = tridentAt(6);
+      placeEnemy(s.enemies, 6, 0).hp = 1e9;
+      const far = placeEnemy(s.enemies, 11.5, 0);
+      advance(s.weapons, s, 2);
+      expect(far.hp).toBe(far.maxHp);
+    });
+
+    it('se voit comme un trident : trois pointes réunies, de la largeur du coup', () => {
+      const mesh = (tridentAt(1).weapons as unknown as { spearMesh: THREE.InstancedMesh }).spearMesh;
+      mesh.geometry.computeBoundingBox();
+      const box = mesh.geometry.boundingBox!;
+      expect(box.max.x - box.min.x).toBeCloseTo(1.6, 1);
+      expect(box.max.z - box.min.z).toBeGreaterThan(1.6);
+      // Des sommets au bout de chacune des trois pointes : à gauche, au centre et à droite, tout à l'avant.
+      const position = mesh.geometry.getAttribute('position');
+      const tips = new Set<number>();
+      for (let i = 0; i < position.count; i++) {
+        if (position.getZ(i) > 0.4) tips.add(Math.round(position.getX(i) / 0.66));
+      }
+      expect([...tips].sort()).toEqual([-1, 0, 1]);
+    });
+
+    it('s’appelle Trident et dit ce qu’il fait', () => {
+      const def = weaponDef('spear')!;
+      expect([def.name, def.desc]).toEqual(['Trident', 'Balaie les paquets d’ennemis proches']);
+      expect(def.levels[0].desc).toBe(def.desc);
+      expect(def.levels.slice(1).map((l) => l.desc)).toEqual([
+        '+1 trident',
+        '+30 % de dégâts',
+        'Lance 25 % plus vite, traverse 2 ennemis',
+        '+1 trident',
+        '+94 % de dégâts et lance plus vite',
+      ]);
     });
   });
 
@@ -651,7 +745,7 @@ describe('Weapons', () => {
       s.player.group.position.set(2, 0, 1);
       const shots: { weapon: string; x: number; z: number; angle: number }[] = [];
       s.weapons.onShoot = (weapon, x, z, angle) => shots.push({ weapon, x, z, angle });
-      placeEnemy(s.enemies, 2, 11, enemyType('orc'));
+      placeEnemy(s.enemies, 2, 8, enemyType('orc'));
       s.weapons.update(STEP, 0, s.player, s.enemies);
       expect(shots).toHaveLength(1);
       expect(shots[0].weapon).toBe('spear');
@@ -918,17 +1012,30 @@ describe('Données des armes', () => {
     expect(weaponDef('rifle')!.icon.startsWith('<svg')).toBe(true);
   });
 
-  it('rend l’arme de coffre 10 à 20 % plus forte que la carabine et la lance', () => {
-    // Mesure simple : dégâts × nombre de projectiles / délai (dégâts par seconde sur une cible), niveau par niveau.
-    const dps = (id: string) => weaponDef(id)!.levels.map((l) => (l.damage * l.count) / l.interval);
-    const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
-    const reference = sum(dps('rifle')) / 2 + sum(dps('spear')) / 2;
-    const ratio = sum(dps('mines')) / reference;
-    expect(ratio).toBeGreaterThanOrEqual(1.1);
-    expect(ratio).toBeLessThanOrEqual(1.2);
-    // La carabine et la lance, elles, restent proches l'une de l'autre.
-    expect(sum(dps('spear')) / sum(dps('rifle'))).toBeGreaterThan(0.8);
-    expect(sum(dps('spear')) / sum(dps('rifle'))).toBeLessThan(1.2);
+  it('applique l’équilibrage décidé, niveau par niveau', () => {
+    const values = (id: string, key: 'damage' | 'interval' | 'count' | 'pierce' | 'area') => weaponDef(id)!.levels.map((l) => l[key]);
+    expect(values('rifle', 'damage')).toEqual([1.4, 1.4, 2, 2, 2, 2]);
+    expect(values('rifle', 'pierce')).toEqual([2, 2, 2, 3, 3, 4]);
+    expect(values('rifle', 'interval')).toEqual([0.6, 0.6, 0.6, 0.45, 0.45, 0.45]);
+    expect(values('rifle', 'count')).toEqual([1, 2, 2, 2, 3, 3]);
+    expect(values('aura', 'area')).toEqual([3.3, 4, 4, 4, 4.8, 4.8]);
+    expect(values('aura', 'damage')).toEqual([1.1, 1.1, 1.1, 1.6, 1.6, 1.6]);
+    expect(values('aura', 'interval')).toEqual([0.9, 0.9, 0.68, 0.68, 0.68, 0.45]);
+    expect(values('spear', 'pierce')).toEqual([1, 1, 1, 2, 2, 2]);
+    expect(values('spear', 'count')).toEqual([1, 2, 2, 2, 3, 3]);
+    expect(values('spear', 'damage')).toEqual([2.4, 2.4, 3.1, 3.1, 3.1, 6]);
+    expect(values('spear', 'interval')).toEqual([1.4, 1.4, 1.4, 1.05, 1.05, 0.88]);
+    expect(values('spear', 'area')).toEqual([1.6, 1.6, 1.6, 1.6, 1.6, 1.6]);
+    expect([3, 4].map((i) => weaponDef('aura')!.levels[i].desc)).toEqual(['+45 % de dégâts', '+20 % de rayon']);
+    expect(values('mines', 'damage')).toEqual([3.4, 3.4, 4.25, 4.25, 4.25, 5.1]);
+    expect(values('mines', 'interval')).toEqual([1.6, 1.6, 1.6, 1.6, 1.1, 1.1]);
+    expect(values('mines', 'count')).toEqual([1, 2, 2, 2, 2, 3]);
+    expect(values('mines', 'area')).toEqual([1.6, 1.6, 1.6, 2, 2, 2]);
+    expect(WEAPONS.map((w) => [w.id, w.cost])).toEqual([['rifle', 0], ['aura', 1200], ['spear', 3000], ['mines', 0]]);
+  });
+
+  it('ne propose plus les Gardiens', () => {
+    expect(weaponDef('orbs')).toBeUndefined();
   });
 
   it('réserve l’arme de coffre aux coffres : ni gratuite ni payante en boutique', () => {

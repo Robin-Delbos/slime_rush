@@ -9,12 +9,15 @@ import { Effects } from './effects';
 import { MusicPlayer } from './music';
 import { createFallbackHero, createModelHero, type HeroState, type HeroView } from './hero';
 import { Input } from './input';
+import { SPECIALS, specialDef } from './specialData';
+import type { SpecialCast } from './specials';
 import {
   CHARACTERS,
   browserStorage,
   addLegend,
   buyShopItem,
   chooseCharacter,
+  chooseSpecial,
   consumeAmulet,
   equipAmulet,
   selectCosmetic,
@@ -25,8 +28,10 @@ import {
   runReward,
   selectedDifficulty,
   startingStats,
+  type Difficulty,
 } from './meta';
 import { FrameLimiter, ResolutionScaler, isMobileDevice, qualityFor, type Quality } from './quality';
+import { freshSeed } from './rng';
 import { LEGEND_LEVEL, Run } from './run';
 import { setupScreen } from './screenui';
 import { setupUpdates, type UpdateBanner } from './updateui';
@@ -39,7 +44,6 @@ import { World } from './world';
 type State = 'loading' | 'menu' | 'playing' | 'paused' | 'levelup' | 'dying' | 'gameover';
 
 const LEVEL_UP_COLOR = new THREE.Color(0xffe14d);
-const SPECIAL_COLOR = new THREE.Color(0xffb13d);
 const AURA_COLOR = new THREE.Color(0xff8a3d);
 /** Confettis du mode Légende. */
 const LEGEND_COLORS = [0xffd84d, 0xffffff, 0x6fe9ff, 0xff7ad9, 0x8dff6f].map((c) => new THREE.Color(c));
@@ -75,6 +79,13 @@ export class Game {
   private dyingTimer = 0;
   /** Temps restant du clignotement du héros après un coup. */
   private hurtTimer = 0;
+  /** Amulette consommée et difficulté de la partie en cours (pour la pastille du HUD et le bilan de fin). */
+  private runAmulet: { id: string; level: number } | null = null;
+  private runDifficulty: Difficulty | null = null;
+  /** Arme et pouvoir spécial de la partie en cours (retenus au lancement, pour le bilan de fin). */
+  private runWeapon = '';
+  private runSpecial = '';
+  private specialColors = new Map<string, THREE.Color>();
   private dustTimer = 0;
   private bossPoint = new THREE.Vector3();
   private legendTimer = 0;
@@ -99,6 +110,8 @@ export class Game {
   private lastRendered = 0;
   private wasMeasurable = false;
   /** Mesure d'images par seconde, affichée seulement avec ?debug. */
+  /** Graine de carte imposée par `?debug&seed=` ou `__game.setMapSeed` : la même à chaque partie. Null : une graine neuve par partie. */
+  private forcedMapSeed: number | null = null;
   private perf = { frames: 0, since: 0, fps: 0, text: null as HTMLElement | null };
 
   constructor(canvas: HTMLCanvasElement) {
@@ -108,7 +121,11 @@ export class Game {
     this.scaler = new ResolutionScaler(this.quality.minPixelRatio, this.quality.maxPixelRatio, 1000 / this.quality.maxFps);
     // Les styles s'allègent sur mobile (pas de flou sur la 3D qui bouge derrière les écrans).
     document.documentElement.dataset.device = mobile ? 'mobile' : 'desktop';
-    this.world = new World(canvas, this.quality);
+    // Mode ?debug : `?seed=NNN` impose la graine de la carte (tests et captures reproductibles) ; sinon une graine neuve par partie.
+    const params = new URLSearchParams(window.location.search);
+    const forcedSeed = params.has('debug') && params.has('seed') ? Number(params.get('seed')) : NaN;
+    if (Number.isFinite(forcedSeed)) this.forcedMapSeed = forcedSeed >>> 0;
+    this.world = new World(canvas, this.quality, this.forcedMapSeed ?? undefined);
     this.input = new Input(canvas, document.getElementById('joystick')!, document.getElementById('knob')!);
     this.effects = new Effects(this.world.scene, this.world.camera, document.getElementById('floaters')!);
     this.sfx.muted = this.save.muted;
@@ -144,6 +161,12 @@ export class Game {
         this.sfx.play(result === 'denied' ? 'deny' : result === 'bought' ? 'buy' : 'click');
         this.commit();
       },
+      onSelectSpecial: (id) => {
+        this.sfx.unlock();
+        const result = chooseSpecial(this.save, id);
+        this.sfx.play(result === 'denied' ? 'deny' : result === 'bought' ? 'buy' : 'click');
+        this.commit();
+      },
       onSelectDifficulty: (id) => {
         this.sfx.unlock();
         this.sfx.play(chooseDifficulty(this.save, id) ? 'click' : 'deny');
@@ -151,7 +174,8 @@ export class Game {
         this.commit();
       },
       onOpenChests: (count) => {
-        const rewards = openChests(this.save, count, this.chestRandom, this.chestPrices());
+        // Mode dev (version de développement seulement) : « Raretés d'abord » fait sortir les objets rares en premier.
+        const rewards = openChests(this.save, count, this.chestRandom, this.chestPrices(), { rareFirst: this.dev?.rareFirst() ?? false });
         this.sfx.unlock();
         if (!rewards) this.sfx.play('deny');
         if (rewards) this.commit();
@@ -204,6 +228,10 @@ export class Game {
       onPreview: (view) => {
         this.world.setPreview(view);
         this.previewing = view !== null;
+      },
+      // Menu principal : le héros est cadré dans la zone libre entre l'en-tête et l'équipement ; il ne tourne pas (≠ aperçu).
+      onFrameHero: (view) => {
+        if (!this.previewing) this.world.setPreview(view);
       },
       onToggleMusic: () => {
         // Tout le son est coupé : le bouton de la musique est grisé, il n'y a rien à régler.
@@ -293,7 +321,7 @@ export class Game {
       },
       onPickup: (kind, value) => {
         sfx.play(kind === 'gold' ? 'coin' : 'gem');
-        if (kind === 'gold') effects.floater(this.run!.player.x, this.run!.player.z, `+${value} 🪙`, 'gold');
+        if (kind === 'gold') effects.floater(this.run!.player.x, this.run!.player.z, `+${value} {coin}`, 'gold');
       },
       onPlayerHurt: () => {
         sfx.play('hurt');
@@ -311,7 +339,7 @@ export class Game {
       onBossWave: (_wave, count) => {
         sfx.play('boss');
         world.shake(0.5);
-        this.ui.showBanner(count > 1 ? `⚠ Boss ×${count} !` : '⚠ Boss !');
+        this.ui.showBanner(count > 1 ? `{warning} Boss ×${count} !` : '{warning} Boss !');
       },
       onBossSpawn: (e) => {
         effects.shockwave(e.x, e.z, 5, e.type.color);
@@ -348,29 +376,33 @@ export class Game {
         this.commit();
         sfx.play('legend');
         world.shake(0.7);
-        this.ui.showBanner('👑 LÉGENDE ! 60 s', 'legend');
+        this.ui.showBanner('{crown} LÉGENDE ! 60 s', 'legend');
         const { player } = this.run!;
         effects.shockwave(player.x, player.z, 14, LEGEND_COLORS[0]);
         effects.ring(player.x, player.z, 2, LEGEND_COLORS[0], 36, 0.3);
         for (const color of LEGEND_COLORS) effects.burst(player.x, 2.5, player.z, color, 30, 11, 0.24);
       },
       onLegendEnd: () => this.ui.showBanner('Fin du mode Légende', 'legend'),
-      onSpecialReady: () => sfx.play('ready'),
-      onSpecial: (x, z, radius) => {
-        sfx.play('special');
-        world.shake(0.7);
-        effects.shockwave(x, z, radius, SPECIAL_COLOR);
-        effects.burst(x, 0.5, z, SPECIAL_COLOR, 40, 11, 0.26);
-        effects.ring(x, z, radius * 0.9, SPECIAL_COLOR, 40, 0.3);
-        effects.puff(x, 0.4, z, SPECIAL_COLOR, 0.9, 6);
+      // Niveau sans carte (cartes épuisées) : +1 % de dégâts, annoncé par un texte flottant au-dessus du héros.
+      onLevelBonus: (percent) => {
+        const { player } = this.run!;
+        effects.floater(player.x, player.z, `+${percent} % dégâts`, 'bonus');
       },
+      onSpecialReady: () => sfx.play('ready'),
+      onSpecial: (cast) => this.showSpecial(cast),
     });
 
     // Attaque spéciale : appui bref sur le terrain, ou barre d'espace (vise l'ennemi le plus proche).
     this.input.onTap = (clientX, clientY) => {
       if (this.state !== 'playing') return;
+      const run = this.run!;
+      // Un pouvoir sans visée (Régénération) se déclenche partout sur le terrain.
+      if (run.special.aim === 'none') {
+        run.castSpecial(run.player.x, run.player.z);
+        return;
+      }
       const point = world.groundPoint(clientX, clientY);
-      if (point) this.run!.castSpecial(point.x, point.z);
+      if (point) run.castSpecial(point.x, point.z);
     };
     this.input.onAction = () => {
       const run = this.run!;
@@ -382,8 +414,76 @@ export class Game {
       run.castSpecial(target?.x ?? player.x + Math.sin(angle) * 4, target?.z ?? player.z + Math.cos(angle) * 4);
     };
 
+
     this.enterMenu();
     this.ui.setReady();
+  }
+
+  /** Couleur des effets d'un pouvoir spécial. */
+  private specialColor(id: string): THREE.Color {
+    let color = this.specialColors.get(id);
+    if (!color) {
+      color = new THREE.Color(specialDef(id)?.color ?? 0xffb13d);
+      this.specialColors.set(id, color);
+    }
+    return color;
+  }
+
+  /** Son et effets visuels d'un pouvoir spécial qui vient d'être déclenché (la simulation a déjà fait son effet). */
+  private showSpecial(cast: SpecialCast): void {
+    const { effects, world } = this;
+    const color = this.specialColor(cast.id);
+    const { x, z, radius } = cast;
+    /** Pose un effet tous les `step` unités le long d'un segment. */
+    const along = (ax: number, az: number, bx: number, bz: number, step: number, draw: (px: number, pz: number) => void) => {
+      const length = Math.hypot(bx - ax, bz - az);
+      const n = Math.max(1, Math.floor(length / step));
+      for (let i = 0; i <= n; i++) draw(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n);
+    };
+    this.sfx.play(cast.id === 'regen' ? 'ready' : 'special');
+    switch (cast.id) {
+      case 'chain':
+        world.shake(0.45);
+        effects.lightning(x, z, cast.points, color);
+        break;
+      case 'freeze':
+        world.shake(0.4);
+        effects.shockwave(x, z, radius, color);
+        effects.ring(x, z, radius * 0.9, color, 40, 0.3);
+        effects.burst(x, 0.5, z, color, 36, 9, 0.24);
+        effects.puff(x, 0.4, z, WHITE, 1, 6);
+        break;
+      case 'regen':
+        effects.ring(x, z, radius, color, 28, 0.26);
+        effects.burst(x, 0.8, z, color, 26, 5, 0.22);
+        effects.puff(x, 0.6, z, WHITE, 0.8, 4);
+        break;
+      case 'dash': {
+        world.shake(0.5);
+        const end = cast.points[0];
+        if (!end) break;
+        along(cast.fromX, cast.fromZ, end.x, end.z, 0.9, (px, pz) => effects.puff(px, 0.5, pz, color, 0.9, 2));
+        effects.shockwave(end.x, end.z, 2.4, color);
+        break;
+      }
+      case 'beam': {
+        world.shake(0.6);
+        const end = cast.points[0];
+        if (!end) break;
+        along(cast.fromX, cast.fromZ, end.x, end.z, 0.8, (px, pz) => {
+          effects.burst(px, 1, pz, color, 4, 3, 0.3);
+          effects.puff(px, 0.9, pz, WHITE, 0.6, 1);
+        });
+        effects.shockwave(cast.fromX, cast.fromZ, 2.4, color);
+        break;
+      }
+      default:
+        world.shake(0.7);
+        effects.shockwave(x, z, radius, color);
+        effects.burst(x, 0.5, z, color, 40, 11, 0.26);
+        effects.ring(x, z, radius * 0.9, color, 40, 0.3);
+        effects.puff(x, 0.4, z, color, 0.9, 6);
+    }
   }
 
   /** La musique se tait si tout le son est coupé, ou si elle a été coupée seule. */
@@ -417,6 +517,7 @@ export class Game {
   private resetRun(run: Run, useDev = false, amulet: { id: string; level: number } | null = null): void {
     run.reset(startingStats(this.save, amulet), {
       weapon: this.save.weapon,
+      special: this.save.special,
       mods: selectedDifficulty(this.save).enemies,
       style: {
         projectile: cosmeticColor('projectile', this.save.style.projectile),
@@ -445,12 +546,18 @@ export class Game {
     // L'amulette équipée est consommée : son effet ne vaut que pour cette partie.
     const amulet = consumeAmulet(this.save);
     if (amulet) this.commit();
+    // Une nouvelle carte à chaque partie (« Jouer » comme « Rejouer ») : décors et sol changent de place.
+    this.world.newMap(this.forcedMapSeed ?? freshSeed());
     this.resetRun(this.run, true, amulet);
     this.hurtTimer = 0;
     this.dev?.setVisible(false);
     this.effects.clear();
     this.world.setMode('play');
-    this.ui.showGame();
+    this.runAmulet = amulet;
+    this.runWeapon = this.save.weapon;
+    this.runSpecial = this.save.special;
+    this.ui.showGame(amulet, this.runSpecial);
+    this.runDifficulty = selectedDifficulty(this.save);
     this.state = 'playing';
     const worn = amulet ? amuletOf(amulet.id) : undefined;
     if (worn && amulet) this.ui.showBanner(`${worn.name} ×${amulet.level} : ${worn.describe(amulet.level)}`, 'legend');
@@ -657,7 +764,9 @@ export class Game {
   }
 
   private finishRun(run: Run): void {
-    const multiplier = selectedDifficulty(this.save).gold;
+    // La difficulté de la partie jouée : retenue au lancement (identique au choix du menu, qui ne change pas en partie).
+    const difficulty = this.runDifficulty ?? selectedDifficulty(this.save);
+    const multiplier = difficulty.gold;
     // Le temps de départ du mode dev ne compte ni pour la récompense ni pour le record.
     const survived = run.survived;
     const reward = runReward(run.gold, survived, multiplier);
@@ -665,7 +774,19 @@ export class Game {
     this.save.gold += reward;
     if (isRecord) this.save.bestTime = Math.floor(survived);
     this.commit();
-    this.ui.showGameOver({ time: survived, kills: run.kills, level: run.level, reward, multiplier, isRecord });
+    this.ui.showGameOver({
+      time: survived,
+      kills: run.kills,
+      level: run.level,
+      reward,
+      multiplier,
+      isRecord,
+      bossKills: run.bossKills,
+      difficulty: { icon: difficulty.icon, name: difficulty.name },
+      amulet: this.runAmulet,
+      weapon: this.runWeapon,
+      special: this.runSpecial,
+    });
     this.state = 'gameover';
   }
 
@@ -674,6 +795,9 @@ export class Game {
     (window as unknown as { __game: unknown }).__game = {
       state: () => ({
         state: this.state,
+        mapSeed: this.world.mapSeed,
+        // Mémoire graphique : le nombre de géométries et de textures vivantes ne doit pas grandir d'une carte à l'autre.
+        gpu: { geometries: this.world.renderer.info.memory.geometries, textures: this.world.renderer.info.memory.textures },
         time: this.run?.time ?? 0,
         hp: this.run?.player.hp ?? 0,
         invincible: this.run?.player.invincible ?? false,
@@ -683,6 +807,7 @@ export class Game {
         kills: this.run?.kills ?? 0,
         level: this.run?.level ?? 0,
         enemies: this.run?.enemies.list.length ?? 0,
+        shots: this.run?.weapons.shotCount ?? 0,
         charge: this.run?.charge ?? 0,
         gold: this.save.gold,
         selected: this.save.selected,
@@ -700,6 +825,9 @@ export class Game {
         quality: { ...this.quality, fps: this.perf.fps, pixelRatio: this.scaler.ratio, mobile: document.documentElement.dataset.device === 'mobile' },
         audio: { state: this.sfx.audio?.ctx.state ?? 'aucun', track: this.music.current, wanted: this.music.wanted, silenced: this.musicSilenced() },
         weapon: this.save.weapon,
+        special: this.save.special,
+        specials: [...this.save.specials],
+        runSpecial: this.run?.special.id ?? '',
         weapons: this.run?.weapons.owned ?? [],
         difficulty: this.save.difficulty,
         hasModel: this.view !== null,
@@ -730,6 +858,17 @@ export class Game {
         this.hurtTimer = t;
       },
       /** Avance le chronomètre de la partie (pour déclencher une vague de boss). */
+      /** Impose la graine de la carte (la carte change tout de suite et à chaque partie suivante). */
+      setMapSeed: (seed: number) => {
+        this.forcedMapSeed = seed >>> 0;
+        this.world.newMap(this.forcedMapSeed);
+      },
+      /** Remplace la carte tout de suite et dit combien de millisecondes cela a pris. */
+      newMap: (seed?: number) => {
+        const start = performance.now();
+        this.world.newMap(seed ?? this.forcedMapSeed ?? freshSeed());
+        return performance.now() - start;
+      },
       setTime: (t: number) => {
         if (this.run) this.run.time = t;
       },
@@ -761,6 +900,12 @@ export class Game {
         for (const e of this.run?.enemies.list ?? []) if (e.boss) e.hp = 0;
       },
       /** Met toutes les améliorations au maximum. */
+      /** Met l'arme de la partie à son niveau maximum. */
+      maxWeapon: () => {
+        const run = this.run;
+        if (!run) return;
+        for (const id of run.weapons.owned) while (run.weapons.levelUp(id) > 0);
+      },
       maxUpgrades: () => {
         const run = this.run;
         if (!run) return;
@@ -771,8 +916,8 @@ export class Game {
       levelUp: () => {
         if (this.run) this.run.xp = this.run.xpNeeded;
       },
-      /** Fait apparaître `count` slimes en cercle à `distance` du héros. */
-      spawn: (count: number, distance: number) => {
+      /** Fait apparaître `count` slimes en cercle à `distance` du héros (avec `hp` points de vie, si précisé). */
+      spawn: (count: number, distance: number, hp?: number) => {
         const run = this.run;
         if (!run) return;
         for (let i = 0; i < count; i++) {
@@ -780,18 +925,38 @@ export class Game {
           const a = (i / count) * Math.PI * 2;
           e.x = run.player.x + Math.cos(a) * distance;
           e.z = run.player.z + Math.sin(a) * distance;
+          if (hp) e.hp = e.maxHp = hp;
         }
+      },
+      /** Position à l'écran (px) du corps de chaque ennemi à moins de `range` du héros : pour relever leur couleur sur une capture. */
+      enemyPoints: (range: number) => {
+        const run = this.run;
+        if (!run) return [];
+        return run.enemies.list
+          .filter((e) => Math.hypot(e.x - run.player.x, e.z - run.player.z) < range)
+          .map((e) => {
+            const v = new THREE.Vector3(e.x, e.type.size * 0.35, e.z).project(this.world.camera);
+            return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
+          });
       },
       fillSpecial: () => {
         if (this.run) this.run.charge = 1;
+      },
+      /** Débloque et choisit un pouvoir spécial (sans payer), pour les tests. */
+      giveSpecial: (id: string) => {
+        if (!specialDef(id)) return;
+        if (!this.save.specials.includes(id)) this.save.specials.push(id);
+        this.save.special = id;
+        this.commit();
       },
       /** Donne `n` exemplaires de chaque amulette. */
       giveAmulets: (n: number) => {
         for (const a of AMULETS) this.save.amulets[a.id] = n;
         this.commit();
       },
-      /** Débloque toutes les armes et note le niveau 100 pour chacune (badges du menu). */
+      /** Débloque toutes les armes et tous les pouvoirs, et note le niveau 100 pour chaque arme (badges du menu). */
       unlockAll: () => {
+        for (const s of SPECIALS) if (!this.save.specials.includes(s.id)) this.save.specials.push(s.id);
         for (const w of WEAPONS) {
           if (!this.save.weapons.includes(w.id)) this.save.weapons.push(w.id);
           addLegend(this.save, w.id, this.save.difficulty);
@@ -804,7 +969,8 @@ export class Game {
         if (!run) return;
         run.player.stats.maxHp = 9999;
         run.player.hp = 9999;
-        run.level = 100;
+        // Niveau 101 : le suivant (102) est pair, donc offre une carte (rythme des améliorations) et l'écran de choix s'ouvre.
+        run.level = 101;
         run.kills = 99999;
         run.gold = 99999;
       },

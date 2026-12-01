@@ -29,20 +29,21 @@
         </div>
         <div id="hud-row">
           <div id="hp-bar" class="bar hp">
-            <span class="bar-icon" aria-hidden="true">❤</span>
+            <span class="bar-icon" aria-hidden="true">{heart}</span>
             <div id="hp-ghost" class="fill ghost"></div>
             <div id="hp-fill" class="fill"></div>
             <span id="hp-label" class="bar-label">100</span>
           </div>
           <span id="timer" class="pill">00:00</span>
-          <span id="kills" class="pill">💀 0</span>
-          <span id="gold" class="pill">🪙 0</span>
-          <button id="btn-pause" class="pill pill-btn" aria-label="Mettre en pause">⏸</button>
+          <span id="kills" class="pill">{skull} 0</span>
+          <span id="gold" class="pill">{coin} 0</span>
+          <span id="hud-amulet" class="pill pill-amulet hidden"></span>
+          <button id="btn-pause" class="pill pill-btn" aria-label="Mettre en pause">{pause}</button>
         </div>
-        <span id="legend" class="pill hidden">👑 60 s</span>
+        <span id="legend" class="pill hidden">{crown} 60 s</span>
         <div id="special-box">
           <span id="special-hint" class="pill hidden">Touchez la zone à frapper</span>
-          <div id="special"><span>💥</span></div>
+          <div id="special"><span id="special-icon">{burst}</span></div>
         </div>
       </div>
 
@@ -103,13 +104,13 @@
             </svg>
           </h1>
           <div class="menu-info">
-            <span id="menu-gold" class="pill">🪙 0</span>
-            <span id="best-start" class="pill">🏆 --:--</span>
+            <span id="menu-gold" class="pill">{coin} 0</span>
+            <span id="best-start" class="pill">{trophy} --:--</span>
             <!-- Amulette équipée (icône et niveau) : n'apparaît que s'il y en a une ; touchée, elle ouvre la collection sur les amulettes. -->
             <button id="btn-amulet" class="pill pill-btn pill-amulet hidden"></button>
-            <button id="btn-music-menu" class="pill pill-btn" aria-label="Activer ou couper la musique" aria-pressed="true">🎵</button>
-            <button id="btn-sound" class="pill pill-btn" aria-label="Activer ou couper le son">🔊</button>
-            <button id="btn-save" class="pill pill-btn" aria-label="Exporter ou importer la sauvegarde">💾</button>
+            <button id="btn-music-menu" class="pill pill-btn" aria-label="Activer ou couper la musique" aria-pressed="true">{music}</button>
+            <button id="btn-sound" class="pill pill-btn" aria-label="Activer ou couper le son">{sound}</button>
+            <button id="btn-save" class="pill pill-btn" aria-label="Exporter ou importer la sauvegarde">{save}</button>
             <!-- Seulement sur téléphone et tablette (voir src/screen.ts). Icône dessinée : pas d'emoji. -->
             <button id="btn-fullscreen" class="pill pill-btn hidden" aria-label="Plein écran" aria-pressed="false">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -119,17 +120,35 @@
           </div>
         </div>
         <div class="menu-bottom">
-          <div id="weapons" aria-label="Arme de départ"></div>
-          <p id="weapon-desc" class="loadout-desc"></p>
+          <!-- Équipement : l'arme à gauche et le pouvoir spécial à droite, le héros (3D, en fond) entre les deux (voir « Menu » dans style.css). -->
+          <div class="loadout">
+            <section class="loadout-box loadout-weapons" aria-label="Arme de départ">
+              <h3 class="loadout-title">Armes</h3>
+              <div id="weapons"></div>
+              <!-- Description du choix ; une arme payante regardée sans être achetée y montre aussi son bouton « Acheter ». -->
+              <div class="loadout-info">
+                <p id="weapon-desc" class="loadout-desc"></p>
+                <button id="btn-buy-weapon" class="buy-btn hidden"></button>
+              </div>
+            </section>
+            <section class="loadout-box loadout-specials" aria-label="Pouvoir spécial">
+              <h3 class="loadout-title">Pouvoirs spéciaux</h3>
+              <div id="specials"></div>
+              <div class="loadout-info">
+                <p id="special-desc" class="loadout-desc"></p>
+                <button id="btn-buy-special" class="buy-btn hidden"></button>
+              </div>
+            </section>
+          </div>
           <div id="difficulty" aria-label="Difficulté"></div>
           <div class="main-actions">
             <button id="btn-shop" class="side-btn">
-              <span class="side-icon">🎁</span>
+              <span class="side-icon">{gift}</span>
               <span class="side-label">Boutique</span>
             </button>
             <button id="btn-start" class="btn" disabled>Chargement…</button>
             <button id="btn-collection" class="side-btn">
-              <span class="side-icon">🎒</span>
+              <span class="side-icon">{backpack}</span>
               <span class="side-label">Collection</span>
             </button>
           </div>
@@ -144,7 +163,7 @@
 
       <div id="overlay-shop" class="overlay hidden" data-tab="upgrades">
         <h2>Boutique</h2>
-        <span id="shop-gold" class="pill">🪙 0</span>
+        <span id="shop-gold" class="pill">{coin} 0</span>
         <div class="tabs" role="tablist" aria-label="Rayons de la boutique">
           <button id="tab-upgrades" class="tab selected" role="tab" data-tab="upgrades" aria-selected="true">Améliorations</button>
           <button id="tab-chests" class="tab" role="tab" data-tab="chests" aria-selected="false">Coffres</button>
@@ -156,7 +175,7 @@
         <section id="panel-chests" class="tab-panel hidden" role="tabpanel">
           <div id="chest-preview" class="chest-preview" aria-hidden="true"></div>
           <p class="hint">
-            Amulettes, apparences, pièces… et peut-être un héros ou une arme secrète
+            Amulettes, apparences, pièces… et peut-être un héros, une arme secrète ou un pouvoir spécial
             <button id="btn-chest-odds" class="info-btn" aria-label="Probabilités du contenu" aria-expanded="false" aria-controls="chest-odds">i</button>
           </p>
           <div id="chest-odds" class="odds hidden">
@@ -165,8 +184,8 @@
             <p id="chest-odds-note" class="odds-note"></p>
           </div>
           <div class="menu-actions">
-            <button id="btn-chest-1" class="btn btn-small">🎁 Un coffre · 1000 🪙</button>
-            <button id="btn-chest-3" class="btn btn-small btn-alt">🎁 3 coffres · 2500 🪙</button>
+            <button id="btn-chest-1" class="btn btn-small">{gift} Un coffre · 1000 {coin}</button>
+            <button id="btn-chest-3" class="btn btn-small btn-alt">{gift} 3 coffres · 2500 {coin}</button>
           </div>
           <p id="chest-status" class="best" role="status"></p>
         </section>
@@ -235,7 +254,7 @@
       <div id="overlay-collection" class="overlay hidden" data-tab="heroes">
         <h2>Collection</h2>
         <!-- Les pièces, aussi ici : on y achète des héros. -->
-        <span id="collection-gold" class="pill">🪙 0</span>
+        <span id="collection-gold" class="pill">{coin} 0</span>
         <div class="tabs" role="tablist" aria-label="Contenu de la collection">
           <button id="tab-heroes" class="tab selected" role="tab" data-tab="heroes" aria-selected="true">Héros</button>
           <button id="tab-styles" class="tab" role="tab" data-tab="styles" aria-selected="false">Apparences</button>
@@ -267,7 +286,7 @@
         <div id="reveal-stage"></div>
         <p id="reveal-hint"></p>
         <div id="reveal-actions" class="hidden">
-          <button id="reveal-again" class="btn">🎁 Encore</button>
+          <button id="reveal-again" class="btn">{gift} Encore</button>
           <button id="reveal-close" class="btn btn-alt">Terminer</button>
         </div>
       </div>
@@ -282,8 +301,8 @@
         <h2>Pause</h2>
         <button id="btn-resume" class="btn">Reprendre</button>
         <div class="menu-actions">
-          <button id="btn-sound-pause" class="btn btn-small btn-toggle" aria-pressed="true">🔊 Son : oui</button>
-          <button id="btn-music" class="btn btn-small btn-toggle" aria-pressed="true">🎵 Musique : oui</button>
+          <button id="btn-sound-pause" class="btn btn-small btn-toggle" aria-pressed="true">{sound} Son : oui</button>
+          <button id="btn-music" class="btn btn-small btn-toggle" aria-pressed="true">{music} Musique : oui</button>
           <button id="btn-fullscreen-pause" class="btn btn-small btn-toggle hidden" aria-pressed="false">Plein écran : non</button>
         </div>
         <button id="btn-quit" class="btn btn-alt">Quitter la partie</button>

@@ -141,7 +141,7 @@ export class SeparationGrid {
 /**
  * Index spatial pour les armes : « quels ennemis sont près de ce point ? » sans parcourir toute la liste.
  *
- * Les armes (tirs, orbes, aura, mines) cherchaient dans les 300 ennemis à chaque image, et un tir le faisait chacun
+ * Les armes (tirs, aura, mines) cherchaient dans les 300 ennemis à chaque image, et un tir le faisait chacun
  * pour soi. L'index range les ennemis dans des cases une fois par image (`rebuild`), puis ne renvoie que ceux des cases voisines.
  *
  * Le résultat est exactement celui du parcours complet : mêmes ennemis, dans l'ordre de la liste (l'ordre compte, chaque
@@ -171,7 +171,8 @@ export class SpatialIndex {
     this.size = 2 * maxRadius + MARGIN;
     this.half = half;
     this.cells = Math.max(1, Math.ceil((2 * half) / this.size));
-    this.head = new Int32Array(this.cells * this.cells);
+    // Cases vides (-1) dès la construction : une recherche avant le premier `rebuild` (liste d'ennemis vide) ne doit pas boucler.
+    this.head = new Int32Array(this.cells * this.cells).fill(-1);
     this.next = new Int32Array(capacity);
   }
 

@@ -166,6 +166,22 @@ class Page {
     const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(outDir, `${name}.png`), Buffer.from(data, 'base64'));
   }
+
+  /** Couleurs [r, v, b] affichées aux points donnés, lues sur une capture de la page (écran à densité 1). */
+  async pixels(points) {
+    const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
+    return this.eval(`(async () => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,${data}';
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      return ${JSON.stringify(points)}.map((p) => [...context.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data.slice(0, 3)]);
+    })()`);
+  }
 }
 
 function check(condition, message) {
@@ -190,8 +206,13 @@ async function scenario(page, url, viewport) {
   await checkPerfCounter(page, 'PC', false);
   check((await page.game()).hasModel, 'le héros a un modèle 3D');
   check((await page.eval(`document.querySelectorAll('.char-card').length`)) === 8, 'huit héros sont proposés');
-  check((await page.eval(`document.querySelectorAll('.weapon-card').length`)) === 4, 'quatre armes de départ sont proposées');
-  await checkWeaponAlignment(page, 'menu à quatre armes');
+  check((await page.eval(`document.querySelectorAll('#weapons .weapon-card').length`)) === 3, 'trois armes de départ sont proposées');
+  // Pouvoirs spéciaux : quatre à l'achat (Explosion offerte), les deux de coffre restent secrets.
+  check((await page.eval(`document.querySelectorAll('#specials .special-card').length`)) === 4, 'quatre pouvoirs spéciaux sont proposés (les deux pouvoirs de coffre sont secrets)');
+  check((await page.game()).special === 'blast' && JSON.stringify((await page.game()).specials) === '["blast"]', 'l’Explosion est le pouvoir choisi et le seul débloqué au départ');
+  await checkWeaponAlignment(page, 'menu à trois armes');
+  await checkLoadoutTitles(page, 'menu à trois armes');
+  await checkHeroStage(page, 'menu à trois armes');
   check((await page.eval(`document.querySelectorAll('.diff-btn').length`)) === 4, 'quatre difficultés sont proposées');
   check(await page.eval(`!!document.querySelector('.weapon-card[data-id="rifle"] .weapon-icon svg')`), 'la carabine a une icône dessinée');
   check(await page.eval(`!!document.querySelector('#overlay-start .logo svg')`), 'le menu affiche le logo');
@@ -205,7 +226,7 @@ async function scenario(page, url, viewport) {
   await page.click('#btn-credits');
   check((await page.visible('#overlay-credits')) && (await page.eval(`document.querySelector('#overlay-start').classList.contains('covered')`)), 'l’écran des crédits s’ouvre par-dessus le menu, qui est masqué');
   const credits = await page.eval(`document.querySelector('#overlay-credits').textContent`);
-  check(['Quaternius', 'CC0', 'Twemoji', 'CC BY 4.0', 'three.js', 'MIT', 'Créés pour le jeu'].every((word) => credits.includes(word)), 'les crédits citent les modèles, les icônes, le moteur 3D et leurs licences');
+  check(['Quaternius', 'CC0', 'three.js', 'MIT', 'Créés pour le jeu'].every((word) => credits.includes(word)) && !credits.includes('Twemoji'), 'les crédits citent les modèles, le moteur 3D et leurs licences, et plus Twemoji (les icônes sont dessinées pour le jeu)');
   check((await page.eval(`document.querySelector('#credits-three').textContent`)).includes('Permission is hereby granted'), 'le texte complet de la licence de three.js est dans le jeu');
   check(await page.eval(`[...document.querySelectorAll('#overlay-credits a')].length >= 4 && [...document.querySelectorAll('#overlay-credits a')].every((a) => a.target === '_blank' && a.rel.includes('noopener'))`), 'les liens des crédits s’ouvrent dans un nouvel onglet, sans accès à la page du jeu');
   // Un bouton et non un lien : dans l'application installée, un lien vers cette page (dans son champ) sortirait du jeu, et la
@@ -247,8 +268,12 @@ async function scenario(page, url, viewport) {
   check((await page.game()).trying === null, 'quitter la collection remet le héros choisi à l’écran');
   await page.click('.weapon-card[data-id="aura"]');
   check((await page.game()).weapon === 'rifle', 'sans or, une arme payante reste verrouillée');
+  check((await page.eval(`document.querySelector('.weapon-card[data-id="aura"]').classList.contains('previewing')`)) && (await page.eval(`document.querySelector('#btn-buy-weapon').disabled`)), 'sans or, toucher une arme payante la montre à l’essai avec un bouton « Acheter » grisé');
   await sleep(600);
   await shot('1-menu');
+  await checkHeroStage(page, 'menu à trois armes');
+  await checkNoTextShadow(page, 'menu', '#overlay-start');
+  await checkShopBadge(page, 'menu');
 
   // --- Boutique ---
   await page.click('#btn-shop');
@@ -260,6 +285,7 @@ async function scenario(page, url, viewport) {
   check(goldOf(await page.text('#shop-gold')) === 2980, 'un achat débite son prix');
   check((await page.text('.shop-row .shop-level')).trim() === '1 / 10', 'le niveau de l’amélioration augmente');
   await shot('2-boutique');
+  await checkNoTextShadow(page, 'boutique', '#overlay-shop');
 
   await page.click('#tab-chests');
   check((await page.visible('#panel-chests')) && !(await page.visible('#panel-upgrades')), 'l’onglet Coffres remplace les améliorations');
@@ -270,7 +296,9 @@ async function scenario(page, url, viewport) {
   await page.click('#btn-chest-odds');
   check((await page.visible('#chest-odds')) && (await page.eval(`document.querySelector('#btn-chest-odds').getAttribute('aria-expanded')`)) === 'true', 'l’icône affiche les probabilités');
   const odds = await page.text('#chest-odds-list');
-  check(['Arme exclusive', 'Héros exclusif', '38 %', '32 %', '24 %', '5 %', '1 %'].every((word) => odds.includes(word)), `les probabilités du contenu s'affichent (${odds.replace(/s+/g, ' ').slice(0, 80)}…)`);
+  check((await page.text('#panel-chests .hint')).includes('un pouvoir spécial'), 'la phrase de l’onglet Coffres annonce qu’on peut y trouver un pouvoir spécial');
+  check((await page.text('#chest-odds-note')).includes('pouvoir'), 'la note sous les probabilités cite les pouvoirs');
+  check(['Arme exclusive', 'Pouvoir spécial exclusif', 'Héros exclusif', '38 %', '32 %', '23 %', '5 %', '1 %'].every((word) => odds.includes(word)), `les probabilités du contenu s'affichent (${odds.replace(/s+/g, ' ').slice(0, 80)}…)`);
   check(!['Mines', 'Pirate', 'Lis'].some((name) => odds.includes(name)), 'les probabilités ne révèlent pas le nom de l’arme ni des héros exclusifs');
   check((await page.text('#chest-odds-note')).includes('déjà obtenu'), 'la précision sur les contenus déjà obtenus est donnée');
   await page.click('#btn-chest-odds');
@@ -298,6 +326,7 @@ async function scenario(page, url, viewport) {
   await page.click('#btn-buy-hero');
   check((await page.game()).selected === 'anne' && (await page.game()).trying === null, 'le bouton « Acheter » achète le héros et le sélectionne');
   await shot('2b-collection-heros');
+  await checkNoTextShadow(page, 'collection', '#overlay-collection');
   const heroesHead = await page.eval(`(() => ['h2', '.tabs'].map((sel) => Math.round(document.querySelector('#overlay-collection ' + sel).getBoundingClientRect().top)).join(','))()`);
   for (const tab of ['styles', 'amulets', 'heroes']) {
     await page.click(`#tab-${tab}`);
@@ -312,8 +341,14 @@ async function scenario(page, url, viewport) {
   // --- Armes et difficulté ---
   await page.eval('window.__game.addGold(500)');
   await page.click('.weapon-card[data-id="aura"]');
-  check((await page.game()).weapon === 'aura', 'une arme abordable est achetée et sélectionnée');
+  const goldBefore = (await page.game()).gold;
+  check((await page.game()).weapon === 'rifle' && (await page.game()).gold === goldBefore, 'avec assez d’or, toucher une arme payante ne l’achète pas : elle se regarde seulement');
+  check((await page.text('#weapon-desc')).includes('Aura ardente') && (await page.text('#btn-buy-weapon')) === 'Acheter · 1200' && !(await page.eval(`document.querySelector('#btn-buy-weapon').disabled`)), 'sa description et un bouton « Acheter · 1200 » actif s’affichent');
+  check(await page.eval(`document.querySelector('.weapon-card[data-id="rifle"]').classList.contains('selected') && !document.querySelector('.weapon-card[data-id="aura"]').classList.contains('selected')`), 'le choix actuel (carabine) ne change pas pendant l’aperçu');
+  await page.click('#btn-buy-weapon');
+  check((await page.game()).weapon === 'aura', 'le bouton « Acheter » achète et sélectionne l’arme');
   check(goldOf(await page.text('#menu-gold')) === 1280, 'l’achat de l’arme débite son prix');
+  check(!(await page.visible('#btn-buy-weapon')) && !(await page.eval(`!!document.querySelector('.previewing')`)), 'l’aperçu disparaît après l’achat');
   await page.click('.diff-btn[data-id="hard"]');
   check((await page.game()).difficulty === 'hard', 'la difficulté se change');
   await sleep(400);
@@ -414,7 +449,7 @@ async function scenario(page, url, viewport) {
   await page.click('#btn-sound-pause');
   check((await page.text('#btn-sound-pause')).includes('non') && (await page.game()).audio.silenced, 'le bouton de la pause coupe tout le son, musique comprise');
   check(await page.eval(`JSON.parse(localStorage.getItem('slime-rush.save')).muted === true && JSON.parse(localStorage.getItem('slime-rush.save')).music === true`), 'le son coupé est enregistré, sans changer le réglage de la musique');
-  check(await page.eval(`document.querySelector('#btn-sound img.emoji')?.alt === '🔇'`), 'le bouton du menu reflète le son coupé');
+  check(await page.eval(`document.querySelector('#btn-sound .icon')?.dataset.icon === 'mute'`), 'le bouton du menu reflète le son coupé (icône du haut-parleur barré)');
   check(await page.eval(`document.querySelector('#btn-music').disabled && document.querySelector('#btn-music-menu').disabled`), 'sans son, les boutons de la musique sont grisés (pause et menu)');
   check((await page.text('#btn-music')).includes('non'), 'sans son, la pause indique que la musique est coupée aussi');
   await page.click('#btn-music');
@@ -451,7 +486,11 @@ async function scenario(page, url, viewport) {
   check(end.gold > 1280, `la partie rapporte de l’or (${end.gold - 1280} pièces)`);
   check((await page.text('#gameover-stats')).includes('×0.6'), 'le bilan indique le multiplicateur d’or de la difficulté');
   check((await page.text('#best-gameover')).includes('record'), 'le premier temps est un record');
+  // Le bilan rappelle la difficulté jouée et les boss tués ; sans amulette, aucune ligne d'amulette.
+  const recap = await page.text('#gameover-stats');
+  check(recap.includes('Facile') && /\d+ boss/.test(recap), 'le bilan indique la difficulté jouée et les boss tués');  check(!(await page.eval(`!!document.querySelector('#gameover-stats .stat-amulet')`)), 'sans amulette, le bilan n’a pas de ligne d’amulette');
   await shot('6-fin');
+  await checkNoTextShadow(page, 'bilan de fin de partie', '#overlay-gameover');
 
   // --- Quitter une partie depuis la pause ---
   await page.click('#btn-restart');
@@ -545,8 +584,10 @@ async function scenario(page, url, viewport) {
 
   // --- Chaque arme à l'écran : rendu sans erreur, arme visible, ennemis touchés ---
   await page.eval('window.__game.addGold(5000)');
-  for (const weapon of ['rifle', 'orbs', 'aura', 'spear']) {
+  for (const weapon of ['rifle', 'aura', 'spear']) {
     await page.click(`.weapon-card[data-id="${weapon}"]`);
+    // Une arme payante se regarde d'abord : le bouton « Acheter » l'achète.
+    if (await page.visible('#btn-buy-weapon')) await page.click('#btn-buy-weapon');
     check((await page.game()).weapon === weapon, `arme choisie : ${weapon}`);
     await page.click('#btn-start');
     await page.eval('window.__game.spawn(10, 5)');
@@ -909,11 +950,18 @@ async function orientationScenario(page, url, device) {
   check(Math.abs(worn.xpMult - 1.5) < 0.001, `l’amulette renforce le héros pour cette partie (XP ×${worn.xpMult})`);
   await sleep(500);
   // L'interface de jeu laisse passer les appuis vers le terrain : on vérifie qu'elle est visible, et que seul le bouton pause se touche.
-  const HUD = ['#xp-bar', '#hp-bar', '#timer', '#kills', '#gold', '#btn-pause', '#special'];
+  const HUD = ['#xp-bar', '#hp-bar', '#timer', '#kills', '#gold', '#hud-amulet', '#btn-pause', '#special'];
   await checkReachable(page, 'partie : l’interface est visible dans l’écran', HUD, false);
   await checkReachable(page, 'partie : le bouton pause est touchable', ['#btn-pause']);
+  // L'amulette de la partie (niveau 2) : icône et nombre dans la rangée du haut, comme au menu.
+  const hudAmulet = await page.eval(`(() => {
+    const p = document.querySelector('#hud-amulet');
+    return { hidden: p.classList.contains('hidden'), text: p.textContent.trim(), svg: !!p.querySelector('svg, img'), label: p.getAttribute('aria-label') };
+  })()`);
+  check(!hudAmulet.hidden && hudAmulet.text === '×2' && hudAmulet.svg, `partie : le HUD montre l’icône et le nombre de l’amulette utilisée (${hudAmulet.text})`);
+  check(/Œil de sage.*niveau 2/.test(hudAmulet.label), 'partie : la pastille de l’amulette a un libellé pour les lecteurs d’écran');
   let overlap = [];
-  for (const [a, b] of [['#hp-bar', '#timer'], ['#timer', '#kills'], ['#kills', '#gold'], ['#gold', '#btn-pause'], ['#hp-bar', '#btn-pause'], ['#special', '#btn-pause']]) {
+  for (const [a, b] of [['#hp-bar', '#timer'], ['#timer', '#kills'], ['#kills', '#gold'], ['#gold', '#hud-amulet'], ['#hud-amulet', '#btn-pause'], ['#hp-bar', '#hud-amulet'], ['#gold', '#btn-pause'], ['#hp-bar', '#btn-pause'], ['#special', '#btn-pause']]) {
     if (await page.overlaps(a, b)) overlap.push(`${a} / ${b}`);
   }
   check(overlap.length === 0, `partie : les éléments de l’interface ne se chevauchent pas${overlap.length ? ' : ' + overlap.join(', ') : ''}`);
@@ -1050,11 +1098,11 @@ async function orientationScenario(page, url, device) {
   await shot('10-menu-pivote');
 
   // --- L’arme secrète apparaît au menu et fonctionne en partie ---
-  check(await page.eval(`document.querySelectorAll('.weapon-card').length`) === 5, 'l’arme secrète trouvée apparaît au menu (5 armes)');
-  await checkWeaponAlignment(page, 'menu à cinq armes (téléphone)');
-  await checkReachable(page, 'menu à cinq armes : tout est atteignable au doigt', ['.weapon-card[data-id="mines"]', '.weapon-card[data-id="rifle"]', '#btn-start']);
+  check(await page.eval(`document.querySelectorAll('#weapons .weapon-card').length`) === 4, 'l’arme secrète trouvée apparaît au menu (4 armes)');
+  await checkWeaponAlignment(page, 'menu à quatre armes (téléphone)');
+  await checkReachable(page, 'menu à quatre armes : tout est atteignable au doigt', ['.weapon-card[data-id="mines"]', '.weapon-card[data-id="rifle"]', '#btn-start']);
   await page.eval('document.querySelector("#overlay-start").scrollTo(0, 0)');
-  await shot('11-menu-5-armes');
+  await shot('11-menu-4-armes');
   await page.tapElement('.weapon-card[data-id="mines"]');
   check((await page.game()).weapon === 'mines', 'l’arme secrète se choisit au doigt');
   await page.tapElement('#btn-start');
@@ -1200,27 +1248,25 @@ async function platformScenario(page, url, platform) {
   if (platform.ios) check((await page.eval("typeof navigator.vibrate")) === 'undefined', 'iOS : pas de vibration, le jeu doit s’en passer');
   if (platform.oldAudio) check((await page.eval('typeof window.AudioContext')) === 'undefined' && (await page.eval('typeof window.webkitAudioContext')) === 'function', 'ancien iOS : seul webkitAudioContext existe');
 
-  // --- Icônes : les mêmes partout ---
+  // --- Icônes : les mêmes partout (des SVG dessinés pour le jeu, aucun emoji laissé au système) ---
   const icons = await page.eval(`(() => {
-    const images = [...document.querySelectorAll('#app img.emoji')];
-    const raw = [...document.querySelector('#app').textContent].filter((c) => /\\p{Extended_Pictographic}/u.test(c));
-    return { count: images.length, broken: images.filter((i) => !(i.complete && i.naturalWidth > 0)).length, raw: raw.join('') };
+    // Seules les icônes affichées comptent : celles des écrans cachés (boutique, collection...) n'ont pas de taille.
+    const drawn = [...document.querySelectorAll('#app .icon svg')].filter((s) => s.getClientRects().length > 0);
+    const text = document.querySelector('#app').textContent;
+    // Le « © » du texte de la licence de three.js est un symbole de texte, pas une icône : il reste un caractère ordinaire.
+    const raw = [...text].filter((c) => c !== '©' && /\\p{Extended_Pictographic}/u.test(c));
+    return { count: drawn.length, empty: drawn.filter((s) => s.getBoundingClientRect().width < 4).length, raw: raw.join(''), tokens: (text.match(/\\{[a-z]+\\}/g) ?? []).join(' ') };
   })()`);
-  check(icons.count >= 8, `les icônes du menu sont des images du jeu (${icons.count})`);
-  check(icons.broken === 0, 'toutes les images d’icônes se chargent');
+  check(icons.count >= 8, `les icônes du menu sont des dessins du jeu (${icons.count})`);
+  check(icons.empty === 0, 'toutes les icônes ont une taille visible');
   check(icons.raw === '', `aucun emoji n’est laissé au système (${icons.raw || 'aucun'})`);
+  check(icons.tokens === '', `aucun jeton d’icône n’est resté écrit à l’écran (${icons.tokens || 'aucun'})`);
   // La pièce doit être jaune (sur iOS, l'emoji du système la rend grisâtre).
   const coin = await page.eval(`(() => {
-    const img = document.querySelector('#menu-gold img.emoji');
-    if (!img) return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 36;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(img, 0, 0, 36, 36);
-    const data = ctx.getImageData(0, 0, 36, 36).data;
-    let r = 0, g = 0, b = 0, n = 0;
-    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
-    return n ? { r: Math.round(r / n), g: Math.round(g / n), b: Math.round(b / n) } : null;
+    const disc = document.querySelector('#menu-gold .icon[data-icon="coin"] circle');
+    if (!disc) return null;
+    const m = getComputedStyle(disc).fill.match(/\\d+/g);
+    return m ? { r: +m[0], g: +m[1], b: +m[2] } : null;
   })()`);
   check(coin && coin.r > 200 && coin.g > 140 && coin.r - coin.b > 80, `l’icône de pièce est jaune (${coin ? `rgb(${coin.r}, ${coin.g}, ${coin.b})` : 'introuvable'})`);
   await shot('1-menu');
@@ -1480,7 +1526,7 @@ function scrollOf(page, selector) {
   return page.eval(`(() => {
     const o = document.querySelector(${JSON.stringify(selector)});
     const h = (s) => { const e = o.querySelector(s); return e ? Math.round(e.getBoundingClientRect().height) : 0; };
-    return { content: o.scrollHeight, visible: o.clientHeight, hasBar: o.scrollHeight > o.clientHeight + 1, parts: { logo: h('.logo'), info: h('.menu-info'), weapons: h('#weapons'), desc: h('#weapon-desc'), diff: h('#difficulty'), actions: h('.main-actions'), foot: h('.menu-foot') } };
+    return { content: o.scrollHeight, visible: o.clientHeight, hasBar: o.scrollHeight > o.clientHeight + 1, parts: { logo: h('.logo'), info: h('.menu-info'), weapons: h('#weapons'), desc: h('#weapon-desc'), specials: h('#specials'), specialDesc: h('#special-desc'), diff: h('#difficulty'), actions: h('.main-actions'), foot: h('.menu-foot') } };
   })()`);
 }
 
@@ -1508,7 +1554,7 @@ async function fitScenario(page, url, size) {
   await page.send('Page.navigate', { url: `${url}?debug` });
   await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
   await sleep(500);
-  const report = (label, m) => `${label} : tout tient sans défiler (contenu ${m.content} px pour ${m.visible} px visibles ; logo ${m.parts.logo}, pastilles ${m.parts.info}, armes ${m.parts.weapons}, texte ${m.parts.desc}, difficultés ${m.parts.diff}, boutons ${m.parts.actions}, pied ${m.parts.foot})`;
+  const report = (label, m) => `${label} : tout tient sans défiler (contenu ${m.content} px pour ${m.visible} px visibles ; logo ${m.parts.logo}, pastilles ${m.parts.info}, armes ${m.parts.weapons}, texte ${m.parts.desc}, pouvoirs ${m.parts.specials}, texte ${m.parts.specialDesc}, difficultés ${m.parts.diff}, boutons ${m.parts.actions}, pied ${m.parts.foot})`;
 
   // Pire cas : le lien d'installation s'affiche (Chrome vient de juger le jeu installable).
   await page.eval(`(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); e.prompt = async () => {}; e.userChoice = Promise.resolve({ outcome: 'dismissed' }); window.dispatchEvent(e); })()`);
@@ -1516,6 +1562,19 @@ async function fitScenario(page, url, size) {
   const four = await scrollOf(page, '#overlay-start');
   check(!four.hasBar, report('menu à quatre armes', four));
   await shot('1-menu');
+  await checkShopBadge(page, `${size.name} : menu`);
+  // Une arme et un pouvoir payants regardés en même temps (le bouton « Acheter » prend la place de la description) : le menu tient toujours.
+  await page.click('.weapon-card[data-id="spear"]');
+  await page.click('.special-card[data-id="freeze"]');
+  await sleep(300);
+  const previewed = await scrollOf(page, '#overlay-start');
+  check(!previewed.hasBar, report('menu avec une arme et un pouvoir à l’essai', previewed));
+  check(await page.reachable('#btn-buy-weapon') === 'ok' && (await page.reachable('#btn-buy-special')) === 'ok', 'menu : les boutons « Acheter » sont atteignables au doigt');
+  await checkWeaponAlignment(page, 'menu avec aperçus');
+  await checkHeroStage(page, 'menu avec aperçus');
+  await shot('1c-apercus');
+  await page.click('.weapon-card[data-id="rifle"]');
+  await page.click('.special-card[data-id="blast"]');
 
   // Annonce de boss : petite à l'horizontale (elle prenait trop de place), mais lisible. Mesurée une fois son animation d'arrivée finie.
   await page.eval(`window.__game.banner('⚠ Boss ×4 !')`);
@@ -1622,6 +1681,7 @@ async function fitScenario(page, url, size) {
   // toujours sans défiler ; la toucher ouvre la collection sur les amulettes.
   await sleep(300);
   const wornMenu = await scrollOf(page, '#overlay-start');
+  await shot('2-menu-pire-cas');
   check(!wornMenu.hasBar, report('menu avec une amulette équipée', wornMenu));
   const pill = await page.eval(`(() => {
     const r = (e) => e.getBoundingClientRect();
@@ -1653,10 +1713,21 @@ async function fitScenario(page, url, size) {
   check(!five.hasBar, report('menu à cinq armes', five));
   await shot('2-menu-5-armes');
   await checkWeaponAlignment(page, `${size.name} : menu à cinq armes`);
+  await checkLoadoutTitles(page, `${size.name} : menu à cinq armes`);
+  await checkHeroStage(page, `${size.name} : menu à cinq armes`);
 
   // En partie : pause, choix de niveau et fin de partie.
   await page.click('#btn-start');
   await page.waitFor('la partie', 'window.__game.state().state === "playing"', 5000);
+  // L'amulette de la partie s'ajoute à la rangée du HUD : elle reste dans l'écran, sans recouvrir une autre pastille.
+  const hudPill = await page.eval(`(() => {
+    const r = (e) => e.getBoundingClientRect();
+    const p = document.querySelector('#hud-amulet');
+    const box = r(p);
+    const others = ['#timer', '#kills', '#gold', '#btn-pause', '#hp-bar'].map((s) => r(document.querySelector(s)));
+    return { shown: box.width > 0, inside: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight, overlap: others.some((o) => box.left < o.right - 1 && box.right > o.left + 1 && box.top < o.bottom - 1 && box.bottom > o.top + 1) };
+  })()`);
+  check(hudPill.shown && hudPill.inside && !hudPill.overlap, 'partie : la pastille de l’amulette est dans l’écran et ne recouvre rien');
   await page.click('#btn-pause');
   await sleep(300);
   const pause = await scrollOf(page, '#overlay-pause');
@@ -1680,7 +1751,375 @@ async function fitScenario(page, url, size) {
   await sleep(1500);
   const gameOver = await scrollOf(page, '#overlay-gameover');
   check(!gameOver.hasBar, `fin de partie : tout tient sans défiler (contenu ${gameOver.content} px pour ${gameOver.visible} px visibles)`);
-  await shot('5-fin');
+  // Le bilan le plus long : amulette utilisée (équipée plus haut), boss et difficulté en plus du reste.
+  const recapRows = await page.eval(`(() => {
+    const s = document.querySelector('#gameover-stats');
+    return { amulet: !!s.querySelector('.stat-amulet svg'), boss: !!s.querySelector('.stat-boss'), difficulty: !!s.querySelector('.stat-difficulty') };
+  })()`);
+  check(recapRows.amulet && recapRows.boss && recapRows.difficulty, 'fin de partie : le bilan montre l’amulette, les boss et la difficulté');  await shot('5-fin');
+}
+
+/** Armes : leurs descriptions, au menu et sur les cartes de niveau, tiennent sur de petits écrans. */
+async function weaponsScenario(page, url) {
+  const open = async (width, height) => {
+    await setDevice(page, width, height);
+    await page.send('Page.navigate', { url: `${url}?debug&seed=4242` });
+    await page.waitFor('la page de jeu', `!!document.querySelector('#btn-start')`);
+    await page.eval('localStorage.clear()');
+    await page.send('Page.navigate', { url: `${url}?debug&seed=4242` });
+    await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+    await dismissRotateInvitation(page, 'armes');
+    await page.eval('window.__game.unlockAll()');
+    await sleep(300);
+  };
+  for (const [width, height] of [[320, 568], [360, 640], [568, 320]]) {
+    await open(width, height);
+    check((await page.eval(`!document.querySelector('.weapon-card[data-id="orbs"]')`)), `menu ${width}×${height} : les Gardiens ne sont plus proposés`);
+    for (const [id, name] of [['aura', 'Aura ardente'], ['spear', 'Trident'], ['mines', 'Mines'], ['rifle', 'Carabine']]) {
+      await page.click(`.weapon-card[data-id="${id}"]`);
+      await sleep(200);
+      check((await page.text('#weapon-desc')).includes(name), `menu ${width}×${height} : la description présente ${name}`);
+      await checkTexts(page, `menu ${width}×${height} avec ${name}`);
+      if (width > height) {
+        const menu = await scrollOf(page, '#overlay-start');
+        check(!menu.hasBar, `menu ${width}×${height} avec ${name} : tout tient sans défiler (${menu.content} px pour ${menu.visible} px)`);
+      }
+    }
+    await page.screenshot(`armes-menu-${width}x${height}`);
+    // Cartes de niveau : les descriptions d'armes les plus longues, posées sur les trois cartes proposées.
+    await page.click('#btn-start');
+    await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+    await page.eval('window.__game.levelUp()');
+    await page.waitFor('le choix d’amélioration', `window.__game.state().pending > 0`, 5000);
+    await sleep(400);
+    const longest = await page.eval(`(() => {
+      const texts = ['Tire 25 % plus vite, traverse 3 ennemis', 'Lance 25 % plus vite, traverse 2 ennemis', '+94 % de dégâts et lance plus vite'];
+      const cards = [...document.querySelectorAll('#overlay-levelup .card .card-desc')];
+      cards.forEach((c, i) => (c.textContent = texts[i % texts.length]));
+      return cards.length;
+    })()`);
+    check(longest === 3, `niveau ${width}×${height} : trois cartes reçoivent les descriptions les plus longues`);
+    await checkTexts(page, `niveau ${width}×${height} avec les descriptions d’armes les plus longues`);
+    if (width > height) {
+      const cards = await scrollOf(page, '#overlay-levelup');
+      check(!cards.hasBar, `niveau ${width}×${height} : tout tient sans défiler (${cards.content} px pour ${cards.visible} px)`);
+    }
+    await page.screenshot(`armes-niveau-${width}x${height}`);
+  }
+  check(page.problems.length === 0, `aucune erreur ni avertissement dans la console${page.problems.length ? ' :\n' + page.problems.join('\n') : ''}`);
+}
+
+/** Trident au niveau maximum : trois tridents partent en éventail et se voient à l'écran. */
+async function tridentScenario(page, url) {
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  await page.send('Page.navigate', { url: `${url}?debug&seed=4242` });
+  await page.waitFor('la page de jeu', `!!document.querySelector('#btn-start')`);
+  await page.eval('localStorage.clear()');
+  await page.send('Page.navigate', { url: `${url}?debug&seed=4242` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  await page.eval('window.__game.unlockAll()');
+  await sleep(200);
+  await page.click('.weapon-card[data-id="spear"]');
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  check(JSON.stringify((await page.game()).weapons) === '["spear"]', 'partie : le Trident est l’arme de la partie');
+  await page.eval('window.__game.maxWeapon()');
+  // Des slimes très résistants tout autour, à portée : ils donnent une cible sans disparaître.
+  await page.eval('window.__game.spawn(10, 8, 100000)');
+  await page.waitFor('un lancer de trois tridents', 'window.__game.state().shots >= 3', 5000);
+  await sleep(120);
+  await page.screenshot('trident-eventail');
+  check((await page.game()).shots >= 3, 'partie : au niveau maximum, trois tridents partent d’un coup');
+  check(page.problems.length === 0, `aucune erreur ni avertissement dans la console${page.problems.length ? ' :\n' + page.problems.join('\n') : ''}`);
+}
+
+/**
+ * Pouvoirs spéciaux, de bout en bout sur PC : choix et achat au menu, pouvoirs de coffre secrets, icône et couleur de la jauge en
+ * partie, déclenchement de chaque pouvoir au point touché (sans erreur), et rappel de l'arme et du pouvoir dans le bilan.
+ */
+async function specialsScenario(page, url, viewport) {
+  const shot = (name) => page.screenshot(`pouvoirs-${viewport.name}-${name}`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: false });
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('la page de jeu', `!!document.querySelector('#btn-start')`);
+  await page.eval('localStorage.clear()');
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  await sleep(500);
+
+  // --- Choix et achat au menu ---
+  check((await page.eval(`document.querySelectorAll('#specials .special-card').length`)) === 4, 'menu : quatre pouvoirs (Explosion, Foudre, Gel, Régénération), les deux de coffre sont secrets');
+  check(await page.eval(`!document.querySelector('.special-card[data-id="dash"]') && !document.querySelector('.special-card[data-id="beam"]')`), 'menu : Ruée et Rayon dévastateur n’apparaissent pas tant qu’ils ne sont pas trouvés');
+  check((await page.text('.special-card[data-id="chain"]')).includes('1800') && (await page.text('.special-card[data-id="freeze"]')).includes('3200') && (await page.text('.special-card[data-id="regen"]')).includes('4500'), 'menu : les prix des pouvoirs payants sont affichés');
+  check(await page.eval(`document.querySelector('.special-card[data-id="blast"]').classList.contains('selected')`) && (await page.text('#special-desc')).includes('Explosion'), 'menu : l’Explosion est choisie, avec sa description');
+  await checkWeaponAlignment(page, 'PC : menu avec pouvoirs');
+  await checkHeroStage(page, 'PC : menu avec pouvoirs');
+  await shot('1-menu');
+  await page.click('.special-card[data-id="chain"]');
+  check((await page.game()).special !== 'chain', 'menu : sans assez d’or, un pouvoir payant ne s’achète pas');
+  check((await page.game()).gold === 0 && JSON.stringify((await page.game()).specials) === '["blast"]', 'menu : rien n’est débité ni débloqué sans assez d’or');
+  check((await page.eval(`document.querySelector('.special-card[data-id="chain"]').classList.contains('previewing')`)) && (await page.eval(`document.querySelector('#btn-buy-special').disabled`)) && (await page.text('#special-desc')).includes('Foudre en chaîne'), 'menu : toucher un pouvoir payant le montre à l’essai (description, bouton « Acheter » grisé sans or)');
+  await page.eval('window.__game.addGold(5000)');
+  await sleep(200);
+  // Avec assez d'or, toucher une carte ne l'achète toujours pas : l'aperçu reste, le choix et l'or ne bougent pas.
+  await page.click('.special-card[data-id="freeze"]');
+  check((await page.game()).special === 'blast' && (await page.game()).gold === 5000 && !(await page.eval(`document.querySelector('#btn-buy-special').disabled`)), 'menu : avec assez d’or, toucher un pouvoir payant ne l’achète pas non plus (aperçu, bouton actif)');
+  check(await page.eval(`document.querySelectorAll('#specials .previewing').length === 1 && document.querySelector('.special-card[data-id="freeze"]').classList.contains('previewing')`), 'menu : un seul pouvoir à l’essai à la fois, le dernier touché');
+  // Les deux colonnes sont indépendantes : une arme à l'essai n'efface pas le pouvoir à l'essai.
+  await page.click('.weapon-card[data-id="spear"]');
+  check(await page.eval(`document.querySelector('.weapon-card[data-id="spear"]').classList.contains('previewing') && document.querySelector('.special-card[data-id="freeze"]').classList.contains('previewing')`), 'menu : l’aperçu d’une arme et celui d’un pouvoir sont indépendants');
+  await checkLoadoutTitles(page, 'PC : menu avec deux aperçus');
+  await shot('1b-apercus');
+  // Jamais de partie avec un élément non acheté : « Jouer » utilise le choix possédé, pas ceux à l'essai.
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  const started = await page.game();
+  check(started.runSpecial === 'blast' && JSON.stringify(started.weapons) === '["rifle"]' && started.gold === 5000, 'jouer avec des aperçus ne lance que des éléments possédés (Explosion, carabine) et ne débite rien');
+  await page.click('#overlay-levelup:not(.hidden) .card');
+  await page.click('#btn-pause');
+  await page.click('#btn-quit');
+  await page.click('#btn-menu');
+  await page.waitFor('le menu', `window.__game.state().state === 'menu'`, 5000);
+  check(!(await page.eval(`!!document.querySelector('#overlay-start .previewing')`)) && !(await page.visible('#btn-buy-special')), 'les aperçus ne survivent pas à une partie');
+  await page.click('.special-card[data-id="chain"]');
+  await page.click('#btn-buy-special');
+  check((await page.game()).special === 'chain' && (await page.game()).gold === 3200, 'menu : le bouton « Acheter » achète la Foudre en chaîne (1 800 pièces) et la sélectionne');
+  check(!(await page.eval(`!!document.querySelector('#overlay-start .previewing')`)), 'menu : l’aperçu disparaît après l’achat');
+  check((await page.text('#special-desc')).includes('Foudre en chaîne') && (await page.eval(`document.querySelector('.special-card[data-id="chain"]').classList.contains('selected')`)), 'menu : la carte choisie et sa description changent');
+  await page.click('.special-card[data-id="blast"]');
+  check((await page.game()).special === 'blast' && (await page.game()).gold === 3200, 'menu : revenir à un pouvoir déjà acheté est gratuit');
+  await page.click('.special-card[data-id="chain"]');
+  await shot('2-foudre-choisie');
+
+  // --- En partie : icône et couleur du pouvoir, puis déclenchement ---
+  const tapAt = async (fx, fy) => {
+    const point = { x: Math.round(viewport.width * fx), y: Math.round(viewport.height * fy), button: 'left', clickCount: 1 };
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point });
+    await sleep(60);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point });
+    await sleep(150);
+  };
+  const toMenu = async () => {
+    await page.click('#overlay-levelup:not(.hidden) .card');
+    await page.click('#btn-pause');
+    await page.click('#btn-quit');
+    await page.click('#btn-menu');
+    await page.waitFor('le menu', `window.__game.state().state === 'menu'`, 5000);
+  };
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  check((await page.game()).runSpecial === 'chain', 'partie : le pouvoir choisi est celui de la partie');
+  await sleep(1500);
+  const hud = await page.eval(`(() => { const b = document.querySelector('#special'); return { svg: !!b.querySelector('#special-icon svg'), color: b.style.getPropertyValue('--special-color'), label: b.getAttribute('aria-label') }; })()`);
+  check(hud.svg && hud.color === '#ffe94d' && hud.label.includes('Foudre en chaîne'), `partie : le bouton du spécial montre l’icône du pouvoir et la couleur de sa jauge (${hud.color})`);
+  await page.eval('window.__game.fillSpecial()');
+  await page.waitFor('l’invitation à frapper', "!document.querySelector('#special-hint').classList.contains('hidden')", 4000);
+  check(await page.visible('#special-hint'), 'partie : la jauge pleine affiche l’invitation à frapper');
+  // Une ronde serrée de plus de 30 slimes : l'éclair doit en frapper trente.
+  await page.eval('window.__game.spawn(48, 5)');
+  const before = (await page.game()).kills;
+  await tapAt(0.6, 0.5);
+  await shot('3-foudre');
+  const after = await page.game();
+  check(after.charge < 1 && after.kills - before >= 30, `partie : la Foudre en chaîne se déclenche au point touché et frappe 30 ennemis (${after.kills - before} tués)`);
+  await toMenu();
+
+  // --- Pouvoirs de coffre : trouvés, ils apparaissent, se choisissent, et la Ruée emporte le héros ---
+  await page.eval(`window.__game.giveSpecial('dash')`);
+  await sleep(200);
+  check(await page.eval(`!!document.querySelector('.special-card[data-id="dash"]') && !document.querySelector('.special-card[data-id="beam"]')`), 'menu : la Ruée trouvée apparaît, pas encore le Rayon dévastateur');
+  check((await page.game()).special === 'dash' && (await page.text('.special-card[data-id="dash"]')).includes('Choisi'), 'menu : le pouvoir de coffre se choisit sans rien payer');
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  // La caméra glisse encore du menu vers la partie : on attend qu'elle soit posée, sinon le point touché varie.
+  await sleep(1500);
+  const x0 = (await page.game()).x;
+  await page.eval('window.__game.fillSpecial()');
+  await tapAt(0.9, 0.55);
+  await sleep(600);
+  const dashed = (await page.game()).x - x0;
+  check(dashed > 9 && dashed <= 12.1, `partie : la Ruée emporte le héros loin vers le point touché, 12 unités au plus (${dashed.toFixed(1)} unités)`);
+  await toMenu();
+
+  // --- Régénération (sans visée), Gel et Rayon dévastateur : déclenchés sans erreur ---
+  for (const id of ['regen', 'freeze', 'beam']) {
+    await page.eval(`window.__game.giveSpecial('${id}')`);
+    await page.click('#btn-start');
+    await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+    await page.eval('window.__game.spawn(10, 4)');
+    await page.eval('window.__game.fillSpecial()');
+    await page.waitFor('l’invitation', "!document.querySelector('#special-hint').classList.contains('hidden')", 4000);
+    const hint = await page.text('#special-hint');
+    check(id === 'regen' ? hint.includes('pour déclencher') : hint.includes('zone à frapper'), `partie : l’aide du pouvoir ${id} est adaptée à sa visée (${hint})`);
+    await tapAt(id === 'regen' ? 0.1 : 0.7, id === 'regen' ? 0.1 : 0.5);
+    check((await page.game()).charge < 1, `partie : le pouvoir ${id} se déclenche${id === 'regen' ? ' n’importe où sur le terrain' : ''}`);
+    await shot(`4-${id}`);
+    await toMenu();
+  }
+
+  // --- Gel : les ennemis gelés se voient en bleu (leur couleur est lue sur la capture) ---
+  await page.eval(`window.__game.giveSpecial('freeze')`);
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  await sleep(1500);
+  // Des slimes très résistants : ils survivent au Gel et aux tirs de la carabine.
+  await page.eval('window.__game.spawn(10, 4, 100000)');
+  await sleep(200);
+  const colours = async () => page.pixels(await page.eval('window.__game.enemyPoints(6)'));
+  const isBlue = ([r, g, b]) => b > g + 30 && b > r + 60;
+  const normal = await colours();
+  check(normal.length >= 8 && normal.filter(isBlue).length === 0, `partie : avant le Gel, aucun des ${normal.length} slimes proches n’est bleu`);
+  await page.eval('window.__game.fillSpecial()');
+  await tapAt(0.5, 0.5);
+  // Le temps que les effets du déclenchement s'effacent (le Gel dure 4 s).
+  await sleep(1200);
+  const frozen = await colours();
+  await shot('4b-gel-bleu');
+  check(frozen.length >= 8 && frozen.filter(isBlue).length >= frozen.length * 0.8, `partie : gelés, les slimes sont bleu glace (${frozen.filter(isBlue).length} sur ${frozen.length}, ${JSON.stringify(frozen.slice(0, 4))})`);
+  await sleep(3500);
+  const thawed = await colours();
+  check(thawed.length > 0 && thawed.filter(isBlue).length <= thawed.length * 0.2, `partie : au dégel, les slimes retrouvent leur couleur (${thawed.filter(isBlue).length} bleus sur ${thawed.length})`);
+  await toMenu();
+
+  // --- Bilan : l'arme et le pouvoir de la partie jouée ---
+  await page.eval(`window.__game.giveSpecial('chain')`);
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  const over = `!document.querySelector('#overlay-gameover').classList.contains('hidden')`;
+  await page.eval('window.__game.kill()');
+  const deadline = Date.now() + 8000;
+  while (!(await page.eval(over)) && Date.now() < deadline) {
+    await page.click('#overlay-levelup:not(.hidden) .card');
+    await sleep(100);
+  }
+  await page.waitFor('l’écran de fin', over, 1000);
+  const recap = await page.eval(`(() => { const s = document.querySelector('#gameover-stats'); return { weapon: s.querySelector('.stat-weapon')?.textContent ?? '', special: s.querySelector('.stat-special')?.textContent ?? '', weaponIcon: !!s.querySelector('.stat-weapon svg'), specialIcon: !!s.querySelector('.stat-special svg') }; })()`);
+  check(recap.weapon.includes('Carabine') && recap.special.includes('Foudre en chaîne') && recap.weaponIcon && recap.specialIcon, `bilan : l’arme et le pouvoir de la partie jouée, avec leur icône (${recap.weapon} · ${recap.special})`);
+  await shot('5-bilan');
+  await checkNoTextShadow(page, 'bilan avec arme et pouvoir', '#overlay-gameover');
+  await page.click('#btn-menu');
+  check(page.problems.length === 0, `aucune erreur ni avertissement dans la console${page.problems.length ? ' :\n' + page.problems.join('\n') : ''}`);
+}
+
+/**
+ * Décor du sol : budget de dessin (appels et triangles lus sur le compteur ?debug, en partie) sur PC et sur téléphone émulé, et
+ * captures de la partie. `--label=avant` mesure sans plafond (état de départ), `--label=apres` vérifie le budget de la spec :
+ * au plus +12 appels de dessin et +30 000 triangles par rapport à l'état de départ, mesuré avant les changements.
+ */
+const DECOR_BASELINE = { pc: { calls: 59, triangles: 68000 }, mobile: { calls: 60, triangles: 68000 } };
+const DECOR_BUDGET = { calls: 12, triangles: 30000 };
+// Mesures après la spec 008, avant la spec 009 (ombre réelle de la clôture, sol prolongé) : plafond de la spec 009, +10 appels et +3 000 triangles.
+const DECOR_AFTER_008 = { pc: { calls: 54, triangles: 68000 }, mobile: { calls: 55, triangles: 52000 } };
+const DECOR_BUDGET_009 = { calls: 10, triangles: 3000 };
+
+// Graine de la carte des mesures de dessin (celle de la spec 008) : sans elle, chaque lancement tire une carte neuve.
+const DECOR_MEASURE_SEED = 7340211;
+// Spec 010 : plafond du remplacement de la carte, processeur ralenti ×4 (téléphone d'entrée de gamme).
+const MAP_REBUILD_BUDGET_MS = 400;
+
+/** Spec 010 : une carte différente à chaque partie, sans fuite de mémoire graphique, à coût de lancement borné. */
+async function mapScenario(page, url) {
+  console.log('Carte différente à chaque partie');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  // Sans graine imposée : chaque partie tire la sienne.
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  const menuSeed = await page.eval('window.__game.state().mapSeed');
+  await page.click('#btn-start');
+  await page.waitFor('la première partie', `window.__game.state().state === 'playing'`, 5000);
+  const firstSeed = await page.eval('window.__game.state().mapSeed');
+  check(firstSeed !== menuSeed, `la carte change au lancement de la partie (${menuSeed} puis ${firstSeed})`);
+  // Pause : la carte ne bouge pas.
+  await page.eval('window.__game.kill()');
+  await page.waitFor('la fin de partie', `window.__game.state().state === 'gameover'`, 8000);
+  check((await page.eval('window.__game.state().mapSeed')) === firstSeed, 'la carte ne change pas à la fin de la partie');
+  await page.click('#btn-restart');
+  await page.waitFor('la deuxième partie', `window.__game.state().state === 'playing'`, 5000);
+  const secondSeed = await page.eval('window.__game.state().mapSeed');
+  check(secondSeed !== firstSeed, `« Rejouer » tire une autre carte (${firstSeed} puis ${secondSeed})`);
+  await sleep(300);
+  await page.screenshot('decor-carte-2');
+
+  // ?debug&seed= : la même carte à chaque fois, au menu comme en partie.
+  await page.send('Page.navigate', { url: `${url}?debug&seed=4242` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  check((await page.eval('window.__game.state().mapSeed')) === 4242, 'avec ?debug&seed=4242, la carte du menu est celle de la graine 4242');
+  await page.click('#btn-start');
+  await page.waitFor('la partie à graine imposée', `window.__game.state().state === 'playing'`, 5000);
+  check((await page.eval('window.__game.state().mapSeed')) === 4242, 'la partie se joue sur la carte de la graine imposée');
+
+  // Pas de fuite : le nombre de géométries et de textures vivantes ne grandit pas d'un remplacement à l'autre.
+  // Une géométrie n'est comptée qu'une fois dessinée : chaque mesure attend que la scène ait été rendue.
+  await sleep(1500);
+  await page.eval('window.__game.newMap(1)');
+  await sleep(500);
+  const before = await page.eval('window.__game.state().gpu');
+  for (let i = 2; i <= 12; i++) await page.eval(`window.__game.newMap(${i})`);
+  await sleep(500);
+  const after = await page.eval('window.__game.state().gpu');
+  check(after.geometries <= before.geometries + 12, `pas de fuite de géométries après 11 remplacements (${before.geometries} puis ${after.geometries})`);
+  check(after.textures === before.textures, `pas de fuite de textures (${before.textures} puis ${after.textures})`);
+
+  // Coût du remplacement : sur PC, puis sur un téléphone émulé dont le processeur est ralenti ×4.
+  const pcMs = await page.eval('window.__game.newMap(77)');
+  console.log(`  remplacement de la carte, PC : ${pcMs.toFixed(0)} ms`);
+  await setDevice(page, 844, 390);
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  await page.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  const samples = [];
+  for (let i = 0; i < 5; i++) samples.push(await page.eval(`window.__game.newMap(${500 + i})`));
+  await page.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  const worst = Math.max(...samples);
+  console.log(`  remplacement de la carte, téléphone émulé (processeur ×4) : ${samples.map((v) => v.toFixed(0)).join(', ')} ms`);
+  check(worst <= MAP_REBUILD_BUDGET_MS, `remplacer la carte prend au plus ${MAP_REBUILD_BUDGET_MS} ms sur téléphone émulé, processeur ×4 (pire : ${worst.toFixed(0)} ms)`);
+}
+
+async function decorScenario(page, url, label) {
+  const results = {};
+  for (const view of [
+    { name: 'pc', width: 1280, height: 720, mobile: false },
+    { name: 'mobile', width: 844, height: 390, mobile: true },
+  ]) {
+    if (view.mobile) await setDevice(page, view.width, view.height);
+    else await page.send('Emulation.setDeviceMetricsOverride', { width: view.width, height: view.height, deviceScaleFactor: 1, mobile: false });
+    await page.send('Page.navigate', { url: `${url}?debug&seed=${DECOR_MEASURE_SEED}` });
+    await page.waitFor('la page de jeu', `!!document.querySelector('#btn-start')`);
+    await page.eval('localStorage.clear()');
+    await page.send('Page.navigate', { url: `${url}?debug&seed=${DECOR_MEASURE_SEED}` });
+    await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+    await sleep(500);
+    await page.screenshot(`decor-${label}-${view.name}-menu`);
+    await page.click('#btn-start');
+    await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+    await sleep(1500);
+    // Compteur du mode ?debug : « 59 i/s · résolution ×1 · 67 appels · 83 k triangles ». On garde le plus grand de huit mesures.
+    let calls = 0;
+    let triangles = 0;
+    for (let i = 0; i < 8; i++) {
+      const text = (await page.text('#perf')) ?? '';
+      calls = Math.max(calls, Number((text.match(/(\d+) appels/) ?? [])[1] ?? 0));
+      triangles = Math.max(triangles, Number((text.match(/(\d+) k triangles/) ?? [])[1] ?? 0) * 1000);
+      await sleep(250);
+    }
+    await page.screenshot(`decor-${label}-${view.name}-jeu`);
+    // Un autre point de la carte, pour voir des décors différents.
+    await page.eval('window.__game.spawn(0, 0)');
+    results[view.name] = { calls, triangles };
+    console.log(`  ${label} ${view.name} : ${calls} appels de dessin, ${triangles} triangles`);
+    check(calls > 0 && triangles > 0, `${view.name} : le compteur de dessin est lisible (${calls} appels, ${triangles} triangles)`);
+    if (label === 'apres') {
+      const base = DECOR_BASELINE[view.name];
+      check(calls <= base.calls + DECOR_BUDGET.calls, `${view.name} : au plus +${DECOR_BUDGET.calls} appels de dessin (${calls} contre ${base.calls} avant)`);
+      check(triangles <= base.triangles + DECOR_BUDGET.triangles, `${view.name} : au plus +${DECOR_BUDGET.triangles} triangles (${triangles} contre ${base.triangles} avant)`);
+      const after008 = DECOR_AFTER_008[view.name];
+      check(calls <= after008.calls + DECOR_BUDGET_009.calls, `${view.name} : spec 009, au plus +${DECOR_BUDGET_009.calls} appels de dessin sur la spec 008 (${calls} contre ${after008.calls})`);
+      check(triangles <= after008.triangles + DECOR_BUDGET_009.triangles, `${view.name} : spec 009, au plus +${DECOR_BUDGET_009.triangles} triangles sur la spec 008 (${triangles} contre ${after008.triangles})`);
+    }
+  }
+  await mapScenario(page, url);
+  check(page.problems.length === 0, `aucune erreur ni avertissement dans la console${page.problems.length ? ' :\n' + page.problems.join('\n') : ''}`);
+  return results;
 }
 
 /** Les cadres (cartes, boutons, pastilles, barres...) dont le texte ne doit jamais dépasser. */
@@ -1744,34 +2183,160 @@ function overlapsBetween(page, pairs) {
   })`);
 }
 
-/** Dans les cases d'armes d'une même ligne, icônes, noms et « Choisir » doivent être à la même hauteur. */
+/**
+ * Cartes d'armes et de pouvoirs : bien rangées, dans leur zone, et alignées d'une même ligne à l'autre. Deux dispositions :
+ * en paysage (`.loadout` dissous), des colonnes de cartes à gauche et à droite du héros, où l'icône de chaque carte est à la
+ * même hauteur d'une ligne ; sinon (portrait), les armes sur une seule ligne (icônes, noms et états alignés, zone remplie)
+ * et les pouvoirs en grille.
+ */
 async function checkWeaponAlignment(page, label) {
   const problems = await page.eval(`(() => {
-    const cards = [...document.querySelectorAll('.weapon-card')].filter((c) => c.getBoundingClientRect().width > 0);
-    const rows = new Map();
-    for (const card of cards) {
-      const key = Math.round(card.getBoundingClientRect().top);
-      rows.set(key, [...(rows.get(key) ?? []), card]);
-    }
     const out = [];
-    // Toutes les armes tiennent sur une seule ligne, dans la zone prévue, et la remplissent (au plus 120 px par tuile).
-    if (rows.size > 1) out.push('les armes sont sur ' + rows.size + ' lignes');
-    const box = document.querySelector('#weapons').getBoundingClientRect();
-    const rects = cards.map((c) => c.getBoundingClientRect());
-    const left = Math.min(...rects.map((r) => r.left));
-    const right = Math.max(...rects.map((r) => r.right));
-    if (left < box.left - 1 || right > box.right + 1) out.push('des armes dépassent de leur zone : ' + Math.round(left) + '-' + Math.round(right) + ' pour ' + Math.round(box.left) + '-' + Math.round(box.right));
-    const expected = Math.min(box.width, cards.length * 120 + (cards.length - 1) * 8);
-    if (right - left < expected - 2) out.push('les armes laissent de la place inutilisée : ' + Math.round(right - left) + ' px sur ' + Math.round(expected));
-    for (const [, row] of rows) {
-      for (const part of ['.weapon-icon', '.char-name', '.char-status']) {
-        const tops = row.map((c) => c.querySelector(part).getBoundingClientRect().top);
-        if (Math.max(...tops) - Math.min(...tops) > 1) out.push(part + ' à des hauteurs différentes : ' + tops.map(Math.round).join(', '));
+    const columns = getComputedStyle(document.querySelector('.loadout')).display === 'contents';
+    for (const id of ['weapons', 'specials']) {
+      const box = document.querySelector('#' + id).getBoundingClientRect();
+      const cards = [...document.querySelectorAll('#' + id + ' .weapon-card')].filter((c) => c.getBoundingClientRect().width > 0);
+      if (cards.length === 0) {
+        out.push(id + ' : aucune carte');
+        continue;
+      }
+      const rows = new Map();
+      for (const card of cards) {
+        const key = Math.round(card.getBoundingClientRect().top);
+        rows.set(key, [...(rows.get(key) ?? []), card]);
+      }
+      const rects = cards.map((c) => c.getBoundingClientRect());
+      const left = Math.min(...rects.map((r) => r.left));
+      const right = Math.max(...rects.map((r) => r.right));
+      const top = Math.min(...rects.map((r) => r.top));
+      const bottom = Math.max(...rects.map((r) => r.bottom));
+      if (left < box.left - 1 || right > box.right + 1 || top < box.top - 1 || bottom > box.bottom + 1) out.push(id + ' : des cartes dépassent de leur zone');
+      // En portrait le menu peut défiler (seul le paysage sur téléphone doit tout faire tenir) : le bas n'est contrôlé qu'en colonnes.
+      // Toutes les icônes sont des SVG dessinés (jamais un emoji) et ont la même taille, contenue dans leur carte.
+      const icons = cards.map((c) => c.querySelector('.weapon-icon svg'));
+      if (icons.some((i) => !i)) out.push(id + ' : une icône n’est pas un SVG dessiné');
+      else {
+        const sizes = icons.map((i) => Math.round(i.getBoundingClientRect().width));
+        if (Math.max(...sizes) - Math.min(...sizes) > 1) out.push(id + ' : icônes de tailles différentes : ' + sizes.join(', '));
+        icons.forEach((i, k) => {
+          const r = i.getBoundingClientRect();
+          const c = cards[k].getBoundingClientRect();
+          if (r.left < c.left - 1 || r.right > c.right + 1 || r.top < c.top - 1 || r.bottom > c.bottom + 1) out.push(id + ' : l’icône de « ' + cards[k].dataset.id + ' » dépasse de sa carte');
+        });
+      }
+      if (cards.some((c) => c.getBoundingClientRect().right > innerWidth + 1 || (columns && c.getBoundingClientRect().bottom > innerHeight + 1))) out.push(id + ' : des cartes sortent de l’écran');
+      // Les armes tiennent sur une seule ligne, dans la zone prévue, et la remplissent (au plus 120 px par tuile) : seulement en portrait.
+      if (id === 'weapons' && !columns) {
+        if (rows.size > 1) out.push('les armes sont sur ' + rows.size + ' lignes');
+        const expected = Math.min(box.width, cards.length * 120 + (cards.length - 1) * 8);
+        if (right - left < expected - 2) out.push('les armes laissent de la place inutilisée : ' + Math.round(right - left) + ' px sur ' + Math.round(expected));
+      }
+      for (const [, row] of rows) {
+        if (columns) {
+          // L'icône est centrée dans sa carte : à la même hauteur d'une carte à l'autre de la ligne.
+          const centers = row.map((c) => { const r = c.querySelector('.weapon-icon').getBoundingClientRect(); return r.top + r.height / 2; });
+          if (Math.max(...centers) - Math.min(...centers) > 1.5) out.push(id + ' : icônes à des hauteurs différentes : ' + centers.map(Math.round).join(', '));
+          continue;
+        }
+        for (const part of ['.weapon-icon', '.char-name', '.char-status']) {
+          const tops = row.map((c) => c.querySelector(part).getBoundingClientRect().top);
+          if (Math.max(...tops) - Math.min(...tops) > 1) out.push(id + ' : ' + part + ' à des hauteurs différentes : ' + tops.map(Math.round).join(', '));
+        }
+      }
+      // Aucun nom coupé en deux au milieu d'un mot (« Régénérat / ion ») : chaque mot tient sur une seule ligne.
+      for (const c of cards) {
+        const name = c.querySelector('.char-name');
+        if (name.scrollWidth > name.clientWidth + 1) out.push(id + ' : le nom « ' + name.textContent + ' » déborde de sa carte');
+        const text = name.firstChild;
+        if (!text || text.nodeType !== 3) continue;
+        let from = 0;
+        for (const word of text.textContent.split(/\\s+/)) {
+          const start = text.textContent.indexOf(word, from);
+          from = start + word.length;
+          const range = document.createRange();
+          range.setStart(text, start);
+          range.setEnd(text, start + word.length);
+          if (range.getClientRects().length > 1) out.push(id + ' : le mot « ' + word + ' » est coupé en deux (' + text.textContent + ')');
+        }
       }
     }
     return out;
   })()`);
-  check(problems.length === 0, `${label} : icônes, noms et statuts des armes sont alignés${problems.length ? ' :\n    ' + problems.join('\n    ') : ''}`);
+  check(problems.length === 0, `${label} : cartes des armes et des pouvoirs rangées et alignées${problems.length ? ' :\n    ' + problems.join('\n    ') : ''}`);
+}
+
+/**
+ * Aucun texte d'interface n'a d'ombre portée (décision de l'utilisateur) : l'ombre calculée de chaque élément qui porte du texte
+ * visible sous `root` est « none ». Les textes posés sur la scène 3D en mouvement (nombres flottants des dégâts, annonce de boss)
+ * gardent leur contour : ils ne sont pas dans les écrans contrôlés ici.
+ */
+async function checkNoTextShadow(page, label, root) {
+  const shadowed = await page.eval(`(() => {
+    const out = [];
+    const root = ${JSON.stringify(root)};
+    for (const el of document.querySelectorAll(root + ', ' + root + ' *')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+      if (!hasText) continue;
+      const shadow = getComputedStyle(el).textShadow;
+      if (shadow && shadow !== 'none') out.push((el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + String(el.className).trim().split(' ')[0]) + ' : ' + shadow.slice(0, 40));
+    }
+    return out;
+  })()`);
+  check(shadowed.length === 0, `${label} : aucun texte n'a d'ombre portée${shadowed.length ? ' :\n    ' + shadowed.slice(0, 8).join('\n    ') : ''}`);
+}
+
+/**
+ * Le badge « ! » du bouton Boutique (visible dès qu'on peut ouvrir un coffre) ne déborde sur aucune tuile de difficulté, juste
+ * au-dessus. Le badge est un pseudo-élément : sa boîte est calculée d'après son style, en le faisant apparaître le temps de la mesure.
+ */
+async function checkShopBadge(page, label) {
+  const m = await page.eval(`(() => {
+    const button = document.querySelector('#btn-shop');
+    const had = button.classList.contains('ready');
+    button.classList.add('ready');
+    const style = getComputedStyle(button, '::after');
+    const box = button.getBoundingClientRect();
+    const right = box.right - parseFloat(style.right);
+    const left = right - parseFloat(style.width);
+    const top = box.top + parseFloat(style.top);
+    const bottom = top + parseFloat(style.height);
+    const tiles = [...document.querySelectorAll('#difficulty .diff-btn')].map((d) => d.getBoundingClientRect());
+    const overlapping = tiles.filter((d) => left < d.right && right > d.left && top < d.bottom - 0.5 && bottom > d.top).length;
+    const gap = Math.round(top - Math.max(...tiles.map((d) => d.bottom)));
+    const size = Math.round(parseFloat(style.width));
+    if (!had) button.classList.remove('ready');
+    return { overlapping, gap, size, inside: right <= innerWidth && left >= 0 && top >= 0 };
+  })()`);
+  check(m.overlapping === 0 && m.inside, `${label} : le badge « ! » de la Boutique ne déborde sur aucune difficulté (écart ${m.gap} px, badge ${m.size} px)`);
+}
+
+/** Les colonnes sont nommées : « Armes » (gauche) et « Pouvoirs spéciaux » (droite), lisibles et dans leur zone. */
+async function checkLoadoutTitles(page, label) {
+  const m = await page.eval(`(() => {
+    const t = (box) => { const e = document.querySelector(box + ' .loadout-title'); const r = e.getBoundingClientRect(); const b = document.querySelector(box).getBoundingClientRect(); return { text: e.textContent.trim(), shown: r.width > 0 && r.height > 0, inside: r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1, clipped: e.scrollWidth > e.clientWidth + 1, x: r.left, size: parseFloat(getComputedStyle(e).fontSize) }; };
+    return { weapons: t('.loadout-weapons'), specials: t('.loadout-specials') };
+  })()`);
+  const ok = m.weapons.text === 'Armes' && m.specials.text === 'Pouvoirs spéciaux' && m.weapons.shown && m.specials.shown && m.weapons.inside && m.specials.inside && !m.weapons.clipped && !m.specials.clipped && m.weapons.size >= 9 && m.specials.size >= 9;
+  check(ok, `${label} : les colonnes sont nommées « ${m.weapons.text} » et « ${m.specials.text} » (${Math.round(m.weapons.size)} px)`);
+}
+
+/**
+ * Au menu principal, le héros se voit en entier dans la zone libre : entre l'en-tête et l'équipement (portrait), ou entre la
+ * colonne des armes et celle des pouvoirs et au-dessus de la difficulté (paysage). La caméra se cale en douceur : on attend.
+ */
+async function checkHeroStage(page, label) {
+  await sleep(1400);
+  const m = await page.eval(`(() => {
+    const b = window.__game.heroBox();
+    const r = (s) => document.querySelector(s).getBoundingClientRect();
+    const columns = getComputedStyle(document.querySelector('.loadout')).display === 'contents';
+    return { b, columns, top: r('.menu-top').bottom, bottom: columns ? r('#difficulty').top : r('.loadout').top, weaponsRight: r('.loadout-weapons').right, specialsLeft: r('.loadout-specials').left };
+  })()`);
+  const inside = m.b.top >= m.top - 6 && m.b.bottom <= m.bottom + 6;
+  const between = !m.columns || (m.b.x - 35 > m.weaponsRight && m.b.x + 35 < m.specialsLeft);
+  check(inside && between, `${label} : le héros se voit en entier, hors des cartes (tête ${Math.round(m.b.top)}, pieds ${Math.round(m.b.bottom)}, zone libre ${Math.round(m.top)}–${Math.round(m.bottom)}, x ${Math.round(m.b.x)}${m.columns ? ', entre ' + Math.round(m.weaponsRight) + ' et ' + Math.round(m.specialsLeft) : ''})`);
 }
 
 /** Les quatre difficultés ont la même mise en page : icône + nom sur une ligne, multiplicateur d'or sur la suivante. */
@@ -1964,14 +2529,31 @@ async function main() {
     }
     if (!target) throw new Error('Impossible de piloter le navigateur.');
 
-    const ws = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((resolve, reject) => {
-      ws.onopen = resolve;
-      ws.onerror = () => reject(new Error('Connexion DevTools refusée.'));
-    });
-    const page = new Page(ws);
-    await page.send('Runtime.enable');
-    await page.send('Page.enable');
+    const connect = async (tab) => {
+      const ws = new WebSocket(tab.webSocketDebuggerUrl);
+      await new Promise((resolve, reject) => {
+        ws.onopen = resolve;
+        ws.onerror = () => reject(new Error('Connexion DevTools refusée.'));
+      });
+      const opened = new Page(ws);
+      await opened.send('Runtime.enable');
+      await opened.send('Page.enable');
+      return opened;
+    };
+    let page = await connect(target);
+    /**
+     * Remplace l'onglet par un neuf. Après les longs parcours, Chrome peut ne plus transmettre les glissers tactiles à
+     * l'onglet (plus aucun événement reçu par la page) : les scénarios tactiles suivants repartent d'un onglet propre.
+     */
+    const freshTab = async () => {
+      const devtools = `http://127.0.0.1:${DEBUG_PORT}/json`;
+      const tab = await (await fetch(`${devtools}/new?about:blank`, { method: 'PUT' })).json();
+      await fetch(`${devtools}/close/${target.id}`);
+      page.ws.close();
+      target = tab;
+      await fetch(`${devtools}/activate/${tab.id}`);
+      page = await connect(tab);
+    };
 
     const only = (process.argv.find((a) => a.startsWith('--only=')) ?? '').slice(7);
     if (!only || only === 'desktop') {
@@ -1988,6 +2570,28 @@ async function main() {
         await orientationScenario(page, url, device);
       }
     }
+    if (only === 'decor') {
+      const label = (process.argv.find((a) => a.startsWith('--label=')) ?? '--label=apres').slice(8);
+      console.log(`
+Décor du sol (${label})`);
+      page.problems.length = 0;
+      await decorScenario(page, url, label);
+    }
+    if (!only || only === 'weapons') {
+      console.log('\nArmes (textes sur petits écrans)');
+      page.problems.length = 0;
+      await weaponsScenario(page, url);
+    }
+    if (!only || only === 'trident') {
+      console.log('\nTrident (PC 1280×720)');
+      page.problems.length = 0;
+      await tridentScenario(page, url);
+    }
+    if (!only || only === 'specials') {
+      console.log('\nPouvoirs spéciaux (PC 1280×720)');
+      page.problems.length = 0;
+      await specialsScenario(page, url, { name: 'pc', width: 1280, height: 720 });
+    }
     if (!only || only === 'fit') {
       for (const size of FIT_SIZES) {
         console.log(`\nÀ l'horizontale, sans défilement : ${size.name} (${size.width}×${size.height})`);
@@ -2003,6 +2607,7 @@ async function main() {
       }
     }
     if (!only || only === 'platforms') {
+      await freshTab();
       for (const platform of PLATFORMS) {
         console.log(`\nPlateforme ${platform.name} (${platform.width}×${platform.height}, densité ${platform.dpr})`);
         page.problems.length = 0;
@@ -2017,7 +2622,7 @@ async function main() {
         await tabletScenario(page, url, tablet);
       }
     }
-    ws.close();
+    page.ws.close();
     console.log(`\nTous les tests de bout en bout passent. Captures : ${outDir}`);
   } catch (error) {
     failed = true;

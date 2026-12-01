@@ -17,6 +17,8 @@ export interface DevSettings {
   upgrades: boolean;
   /** Coffres à 1 pièce (et 2 pour le lot de trois), pour les tester sans farmer. Indépendant du reste du mode dev. */
   cheapChests: boolean;
+  /** « Raretés d'abord » : chaque coffre donne le premier objet rare manquant (arme, pouvoirs, héros exclusifs), puis le tirage normal. */
+  rareFirst: boolean;
 }
 
 /** Prix des coffres en mode dev. */
@@ -29,7 +31,7 @@ export const DEV_LIMITS = {
 };
 
 export function defaultDevSettings(): DevSettings {
-  return { enabled: false, level: 1, minutes: 0, upgrades: true, cheapChests: false };
+  return { enabled: false, level: 1, minutes: 0, upgrades: true, cheapChests: false, rareFirst: false };
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -42,6 +44,7 @@ export function sanitizeDevSettings(raw: unknown): DevSettings {
   if (typeof data.enabled === 'boolean') settings.enabled = data.enabled;
   if (typeof data.upgrades === 'boolean') settings.upgrades = data.upgrades;
   if (typeof data.cheapChests === 'boolean') settings.cheapChests = data.cheapChests;
+  if (typeof data.rareFirst === 'boolean') settings.rareFirst = data.rareFirst;
   const level = Number(data.level);
   if (data.level !== '' && data.level !== null && Number.isFinite(level)) {
     settings.level = clamp(Math.floor(level), DEV_LIMITS.level.min, DEV_LIMITS.level.max);
@@ -82,12 +85,15 @@ export function devChestPrices(settings: DevSettings): ChestPrices | null {
   return settings.cheapChests ? DEV_CHEST_PRICES : null;
 }
 
-/** Texte court du bouton : « 🛠 Dev », ou le résumé des réglages quand le mode est actif. */
+/** Texte court du bouton : « Dev », ou le résumé des réglages quand le mode est actif. */
 export function devSummary(settings: DevSettings): string {
-  if (!settings.enabled) return settings.cheapChests ? '🛠 Dev · coffres 1' : '🛠 Dev';
+  if (!settings.enabled) {
+    const chests = [settings.cheapChests ? 'coffres 1' : '', settings.rareFirst ? 'raretés' : ''].filter(Boolean);
+    return chests.length ? `Dev · ${chests.join(' · ')}` : 'Dev';
+  }
   const total = Math.round(settings.minutes * 60);
   const time = `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-  return `🛠 Niv ${settings.level} · ${time}`;
+  return `Dev · niv ${settings.level} · ${time}`;
 }
 
 /** Réglages rapides pour les cas de test les plus fréquents. */
@@ -137,6 +143,7 @@ export class DevTools {
   private minutes = numberInput(DEV_LIMITS.minutes.min, DEV_LIMITS.minutes.max, 0.5);
   private upgrades = document.createElement('input');
   private cheap = document.createElement('input');
+  private rare = document.createElement('input');
 
   constructor(
     private storage: StorageLike | null,
@@ -153,7 +160,7 @@ export class DevTools {
     this.tab.className = 'dev-tab';
     this.tab.type = 'button';
     this.card.className = 'dev-card hidden';
-    this.enabled.type = this.upgrades.type = this.cheap.type = 'checkbox';
+    this.enabled.type = this.upgrades.type = this.cheap.type = this.rare.type = 'checkbox';
 
     const presets = document.createElement('div');
     presets.className = 'dev-presets';
@@ -171,7 +178,7 @@ export class DevTools {
     }
     const note = document.createElement('p');
     note.className = 'dev-note';
-    note.textContent = 'Mode dev (version de développement uniquement). Les records de temps ne sont pas modifiés. « Coffres à 1 pièce » : 1 pièce le coffre, 2 pour trois.';
+    note.textContent = 'Mode dev (version de développement uniquement). Les records de temps ne sont pas modifiés. « Coffres à 1 pièce » : 1 pièce le coffre, 2 pour trois. « Raretés d\'abord » : chaque coffre donne le premier objet rare manquant (arme, pouvoirs, héros exclusifs), puis le tirage normal.';
 
     this.card.append(
       field('Actif', this.enabled),
@@ -179,6 +186,7 @@ export class DevTools {
       field('Temps (min)', this.minutes),
       field('Améliorations auto', this.upgrades),
       field('Coffres à 1 pièce', this.cheap),
+      field('Raretés d\'abord', this.rare),
       presets,
       note,
     );
@@ -186,7 +194,7 @@ export class DevTools {
     parent.append(this.root);
 
     this.tab.addEventListener('click', () => this.card.classList.toggle('hidden'));
-    for (const input of [this.enabled, this.level, this.minutes, this.upgrades, this.cheap]) input.addEventListener('input', () => this.read());
+    for (const input of [this.enabled, this.level, this.minutes, this.upgrades, this.cheap, this.rare]) input.addEventListener('input', () => this.read());
     this.write();
     this.setVisible(visible);
   }
@@ -199,6 +207,11 @@ export class DevTools {
   /** Prix des coffres : 1 et 2 pièces si l'option est cochée, sinon null (prix normaux). */
   chestPrices(): ChestPrices | null {
     return devChestPrices(this.settings);
+  }
+
+  /** « Raretés d'abord » est coché : les coffres donnent d'abord les objets rares manquants. */
+  rareFirst(): boolean {
+    return this.settings.rareFirst;
   }
 
   /** Réglages à appliquer à la prochaine partie, ou null si le mode est inactif. */
@@ -214,6 +227,7 @@ export class DevTools {
       minutes: this.minutes.value,
       upgrades: this.upgrades.checked,
       cheapChests: this.cheap.checked,
+      rareFirst: this.rare.checked,
     });
     persistDevSettings(this.storage, this.settings);
     this.write(false);
@@ -228,8 +242,9 @@ export class DevTools {
       this.minutes.value = String(this.settings.minutes);
       this.upgrades.checked = this.settings.upgrades;
       this.cheap.checked = this.settings.cheapChests;
+      this.rare.checked = this.settings.rareFirst;
     }
     this.tab.textContent = devSummary(this.settings);
-    this.tab.classList.toggle('active', this.settings.enabled || this.settings.cheapChests);
+    this.tab.classList.toggle('active', this.settings.enabled || this.settings.cheapChests || this.settings.rareFirst);
   }
 }

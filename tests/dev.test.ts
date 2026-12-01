@@ -12,11 +12,14 @@ import {
   persistDevSettings,
   sanitizeDevSettings,
 } from '../src/dev';
-import { CHEST_PRICES, chestPrice, openChests } from '../src/chests';
+import { CHEST_PRICES, chestPrice, missingChestCharacters, missingChestSpecials, missingChestWeapons, nextRareReward, openChests } from '../src/chests';
+import chestsSource from '../src/chests.ts?raw';
+import devSource from '../src/dev.ts?raw';
+import gameSource from '../src/game.ts?raw';
 import { defaultSave } from '../src/meta';
 import { BOSS_INTERVAL } from '../src/run';
 import { baseStats } from '../src/player';
-import { resetRandom, seedRandom } from '../src/rng';
+import { random, resetRandom, seedRandom } from '../src/rng';
 import { PASSIVES, WEAPON_PREFIX } from '../src/upgrades';
 import { WEAPONS } from '../src/weaponData';
 import { STILL, makeRun } from './helpers';
@@ -37,12 +40,12 @@ const memoryStorage = (initial: Record<string, string> = {}) => {
 
 describe('Mode dev : réglages', () => {
   it('est inactif par défaut, au niveau 1 et à 0 minute', () => {
-    expect(defaultDevSettings()).toEqual({ enabled: false, level: 1, minutes: 0, upgrades: true, cheapChests: false });
+    expect(defaultDevSettings()).toEqual({ enabled: false, level: 1, minutes: 0, upgrades: true, cheapChests: false, rareFirst: false });
     expect(devRunSetup(defaultDevSettings())).toBeNull();
   });
 
   it('transmet le niveau, le temps en secondes et le choix des améliorations quand il est actif', () => {
-    expect(devRunSetup({ enabled: true, level: 42, minutes: 7.5, upgrades: false, cheapChests: false })).toEqual({
+    expect(devRunSetup({ enabled: true, level: 42, minutes: 7.5, upgrades: false, cheapChests: false, rareFirst: false })).toEqual({
       startLevel: 42,
       startTime: 450,
       autoUpgrades: false,
@@ -69,10 +72,10 @@ describe('Mode dev : réglages', () => {
 
   it('se conserve dans le stockage, sous sa propre clé (pas dans la sauvegarde du jeu)', () => {
     const storage = memoryStorage();
-    persistDevSettings(storage, { enabled: true, level: 60, minutes: 8, upgrades: false, cheapChests: false });
+    persistDevSettings(storage, { enabled: true, level: 60, minutes: 8, upgrades: false, cheapChests: false, rareFirst: false });
     expect(DEV_KEY).not.toBe('slime-rush.save');
     expect(Object.keys(storage.data)).toEqual([DEV_KEY]);
-    expect(loadDevSettings(storage)).toEqual({ enabled: true, level: 60, minutes: 8, upgrades: false, cheapChests: false });
+    expect(loadDevSettings(storage)).toEqual({ enabled: true, level: 60, minutes: 8, upgrades: false, cheapChests: false, rareFirst: false });
   });
 
   it('survit à un stockage absent, vide ou corrompu', () => {
@@ -83,9 +86,9 @@ describe('Mode dev : réglages', () => {
   });
 
   it('résume les réglages sur le bouton', () => {
-    expect(devSummary(defaultDevSettings())).toBe('🛠 Dev');
-    expect(devSummary({ enabled: true, level: 50, minutes: 8, upgrades: true, cheapChests: false })).toBe('🛠 Niv 50 · 08:00');
-    expect(devSummary({ enabled: true, level: 5, minutes: 1.5, upgrades: true, cheapChests: false })).toBe('🛠 Niv 5 · 01:30');
+    expect(devSummary(defaultDevSettings())).toBe('Dev');
+    expect(devSummary({ enabled: true, level: 50, minutes: 8, upgrades: true, cheapChests: false, rareFirst: false })).toBe('Dev · niv 50 · 08:00');
+    expect(devSummary({ enabled: true, level: 5, minutes: 1.5, upgrades: true, cheapChests: false, rareFirst: false })).toBe('Dev · niv 5 · 01:30');
   });
 
   it('propose des préréglages valides', () => {
@@ -157,6 +160,110 @@ describe('Mode dev : coffres à 1 pièce', () => {
   });
 });
 
+describe('Mode dev : raretés d\'abord', () => {
+  const rng = () => 0.95; // tirage normal : toujours des pièces
+  const rich = () => {
+    const save = defaultSave();
+    save.gold = 1e6;
+    return save;
+  };
+
+  it('est désactivé par défaut, se sauvegarde, se relit et se nettoie', () => {
+    expect(defaultDevSettings().rareFirst).toBe(false);
+    const storage = memoryStorage();
+    persistDevSettings(storage, { ...defaultDevSettings(), rareFirst: true });
+    expect(loadDevSettings(storage).rareFirst).toBe(true);
+    expect(sanitizeDevSettings({ rareFirst: 'oui' }).rareFirst).toBe(false);
+    expect(sanitizeDevSettings({ rareFirst: 1 }).rareFirst).toBe(false);
+    expect(sanitizeDevSettings({ rareFirst: true }).rareFirst).toBe(true);
+    // Une ancienne sauvegarde du mode dev, sans ce champ, le laisse désactivé.
+    expect(sanitizeDevSettings({ enabled: true, level: 5, minutes: 1, upgrades: true, cheapChests: true }).rareFirst).toBe(false);
+  });
+
+  it('se voit sur le bouton du panneau, seul ou avec les coffres à 1 pièce', () => {
+    expect(devSummary({ ...defaultDevSettings(), rareFirst: true })).toBe('Dev · raretés');
+    expect(devSummary({ ...defaultDevSettings(), rareFirst: true, cheapChests: true })).toBe('Dev · coffres 1 · raretés');
+  });
+
+  it('donne les objets rares manquants dans l\'ordre : arme, pouvoirs, héros', () => {
+    const save = defaultSave();
+    const order: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const reward = nextRareReward(save)!;
+      order.push(reward.type + ':' + (reward as { id: string }).id);
+      // On range l'objet comme le fait l'ouverture d'un coffre.
+      openChestsFor(save, reward);
+    }
+    expect(order).toEqual(['weapon:mines', 'special:dash', 'special:beam', 'character:pirate', 'character:lis']);
+    expect(nextRareReward(save)).toBeNull();
+  });
+
+  /** Range une récompense dans la sauvegarde (même effet que son ouverture). */
+  function openChestsFor(save: ReturnType<typeof defaultSave>, reward: NonNullable<ReturnType<typeof nextRareReward>>): void {
+    if (reward.type === 'weapon') save.weapons.push(reward.id);
+    else if (reward.type === 'special') save.specials.push(reward.id);
+    else if (reward.type === 'character') save.unlocked.push(reward.id);
+  }
+
+  it('cinq coffres donnent exactement les cinq objets rares, puis le tirage redevient normal', () => {
+    const save = rich();
+    const first = [1, 2, 3, 4, 5].map(() => openChests(save, 1, rng, DEV_CHEST_PRICES, { rareFirst: true })![0]);
+    expect(first.map((r) => r.type + ':' + (r as { id: string }).id)).toEqual(['weapon:mines', 'special:dash', 'special:beam', 'character:pirate', 'character:lis']);
+    expect(save.weapons).toContain('mines');
+    expect(save.specials).toEqual(expect.arrayContaining(['dash', 'beam']));
+    expect(save.unlocked).toEqual(expect.arrayContaining(['pirate', 'lis']));
+    expect(missingChestWeapons(save)).toEqual([]);
+    expect(missingChestSpecials(save)).toEqual([]);
+    expect(missingChestCharacters(save)).toEqual([]);
+    // Tout est trouvé : le sixième coffre est un tirage normal (ici, des pièces).
+    const sixth = openChests(save, 1, rng, DEV_CHEST_PRICES, { rareFirst: true })![0];
+    expect(sixth.type).toBe('coins');
+  });
+
+  it('un lot de trois donne les trois objets rares suivants, en sautant ceux déjà trouvés', () => {
+    const save = rich();
+    save.specials.push('dash');
+    const rewards = openChests(save, 3, rng, DEV_CHEST_PRICES, { rareFirst: true })!;
+    expect(rewards.map((r) => r.type + ':' + (r as { id: string }).id)).toEqual(['weapon:mines', 'special:beam', 'character:pirate']);
+  });
+
+  it('débite le prix choisi, comme sans l\'option', () => {
+    const save = defaultSave();
+    save.gold = 5;
+    openChests(save, 1, rng, DEV_CHEST_PRICES, { rareFirst: true });
+    expect(save.gold).toBe(4);
+    expect(openChests(defaultSave(), 1, rng, DEV_CHEST_PRICES, { rareFirst: true })).toBeNull();
+  });
+
+  it('sans l\'option, le tirage est strictement le tirage normal (mêmes dés, mêmes résultats)', () => {
+    const draw = (options?: { rareFirst?: boolean }) => {
+      seedRandom(99);
+      const save = rich();
+      const rewards = [];
+      for (let i = 0; i < 8; i++) rewards.push(...openChests(save, 1, random, CHEST_PRICES, options)!);
+      return JSON.stringify({ rewards, gold: save.gold, weapons: save.weapons, specials: save.specials, unlocked: save.unlocked });
+    };
+    const normal = draw();
+    expect(draw({})).toBe(normal);
+    expect(draw({ rareFirst: false })).toBe(normal);
+    // Et avec l'option, le résultat est bien différent (les objets rares sortent en premier).
+    expect(draw({ rareFirst: true })).not.toBe(normal);
+  });
+
+  it('n\'existe pas dans la version publiée : seul le mode dev (non chargé hors développement) l\'active', () => {
+    // Le module du mode dev n'est chargé que si import.meta.env.DEV est vrai.
+    expect(gameSource).toContain("import('./dev')");
+    expect(gameSource).toMatch(/import\.meta\.env\.DEV/);
+    // Dans game.ts, l'option ne vient que de l'objet du mode dev (null hors développement).
+    const uses = gameSource.split(/\r?\n/).filter((line) => line.includes('rareFirst'));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const line of uses) expect(line, line).toContain('this.dev');
+    // Aucun autre module n'en parle, hormis l'option d'ouverture de chests.ts et le mode dev lui-même.
+    expect(devSource).toContain('rareFirst');
+    expect(chestsSource).toContain('rareFirst');
+  });
+});
+
 describe('Mode dev : départ de partie', () => {
   const upgradesTaken = (run: ReturnType<typeof makeRun>) => [...run.upgradeLevels.values()].reduce((a, b) => a + b, 0);
 
@@ -175,13 +282,31 @@ describe('Mode dev : départ de partie', () => {
 
   const xpFor = (level: number) => Math.round(4 + level * 3.5);
 
-  it('donne autant d’améliorations que de niveaux gagnés, quand on le demande', () => {
+  it('donne les cartes que la règle des niveaux aurait proposées, quand on le demande', () => {
     const run = makeRun();
     run.reset(baseStats(), { startLevel: 12, autoUpgrades: true });
-    // L'arme de départ compte pour 1 niveau d'arme ; chacune des 11 autres améliorations ajoute 1.
-    expect(upgradesTaken(run)).toBe(1 + 11);
+    // L'arme de départ compte pour 1 niveau d'arme ; une carte aux niveaux 2 à 6 (5), puis aux niveaux pairs 8, 10 et 12 (3).
+    expect(upgradesTaken(run)).toBe(1 + 5 + 3);
+    expect(run.levelBonus).toBe(0);
     run.reset(baseStats(), { startLevel: 12, autoUpgrades: false });
     expect(upgradesTaken(run)).toBe(1);
+    expect(run.levelBonus).toBe(0);
+  });
+
+  it('suit le rythme des cartes à un niveau avancé : 17 cartes au niveau 30, toutes les 27 et le bonus de dégâts au niveau 70', () => {
+    const run = makeRun();
+    run.reset(baseStats(), { startLevel: 30, autoUpgrades: true });
+    expect(upgradesTaken(run)).toBe(1 + 5 + 12);
+    expect(run.levelBonus).toBe(0);
+    run.reset(baseStats(), { startLevel: 50, autoUpgrades: true });
+    expect(upgradesTaken(run)).toBe(1 + 27);
+    expect(run.levelBonus).toBe(0);
+    run.reset(baseStats(), { startLevel: 51, autoUpgrades: true });
+    expect(run.levelBonus).toBe(1);
+    run.reset(baseStats(), { startLevel: 70, autoUpgrades: true });
+    expect(upgradesTaken(run)).toBe(1 + 27);
+    // Niveaux 51 à 70 : 20 niveaux de bonus, +1 % chacun.
+    expect(run.levelBonus).toBe(20);
   });
 
   it('ne dépasse jamais les maximums d’améliorations, même à un niveau très élevé', () => {

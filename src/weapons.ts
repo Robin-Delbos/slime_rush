@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Enemies, Enemy } from './enemies';
 import type { Player } from './player';
 import { rand } from './rng';
@@ -15,24 +16,30 @@ interface Shot {
   speed: number;
   radius: number;
   damage: number;
-  life: number;
+  /** Distance qu'il peut encore parcourir : la portée de l'arme vaut aussi pour le projectile. */
+  left: number;
   pierce: number;
   /** Ennemis déjà touchés, pour qu'un tir perforant ne frappe pas deux fois le même. */
   hit: Set<Enemy>;
 }
 
 const MAX_SHOTS = 200;
-export const MAX_ORBS = 8;
-/** Portée volontairement courte : les ennemis meurent près du héros, leurs gemmes restent accessibles. */
-export const RANGE = 10;
-/** La lance part de plus loin : elle est lente à recharger. */
-const SPEAR_RANGE = 14;
-const RIFLE = { speed: 18, radius: 0.2, life: 1.2, spread: 0.2 };
-const SPEAR = { speed: 22, life: 0.9, spread: 0.3 };
-const ORB_RADIUS = 0.32;
-const ORB_SPEED = 2.6;
+/**
+ * Portées, projectile compris. Volontairement courtes : les ennemis meurent près du héros, leurs gemmes restent accessibles.
+ * Le trident frappe large mais moins loin que la carabine.
+ */
+export const RIFLE_RANGE = 12;
+export const TRIDENT_RANGE = 10;
+/** `spread` : angle entre deux projectiles d'un éventail. */
+const RIFLE = { speed: 18, radius: 0.2, spread: 0.2 };
+/** La largeur d'un trident vient de son niveau (`area`). */
+const TRIDENT = { speed: 22, spread: 0.3 };
+/** Largeur du trident tel qu'il est dessiné. */
+const TRIDENT_SHAPE_WIDTH = 1.6;
 /** Durée de l'anneau qui se propage à chaque pulsation de l'aura. */
 const RING_TIME = 0.3;
+/** Les mines ne se posent que si un ennemi rôde à cette distance. */
+const MINE_WATCH = 14;
 /** Mines : armées après un court délai, elles explosent quand un ennemi s'approche, ou à la fin de leur durée de vie. */
 const MINE_ARM_TIME = 0.6;
 const MINE_LIFE = 9;
@@ -65,6 +72,19 @@ interface Mine {
 
 const TRAIL_COLORS: Record<ShotKind, THREE.Color> = { rifle: new THREE.Color(0xffb347), spear: new THREE.Color(0x9fe6ff) };
 
+/** Un trident vu de dessus, pointé vers +Z comme la direction de tir : trois pointes, une traverse et le manche. */
+function tridentGeometry(): THREE.BufferGeometry {
+  const along = (g: THREE.BufferGeometry) => g.rotateX(Math.PI / 2);
+  const side = TRIDENT_SHAPE_WIDTH / 2 - 0.14;
+  const parts = [-side, 0, side].map((x) => {
+    const length = x === 0 ? 1.2 : 0.9;
+    return along(new THREE.ConeGeometry(0.14, length, 8)).translate(x, 0, length / 2 - 0.1);
+  });
+  parts.push(new THREE.BoxGeometry(side * 2 + 0.16, 0.14, 0.18).translate(0, 0, -0.18));
+  parts.push(along(new THREE.CylinderGeometry(0.08, 0.08, 1.1, 8)).translate(0, 0, -0.8));
+  return mergeGeometries(parts);
+}
+
 /**
  * Armes automatiques du joueur. Chaque arme possède un niveau (0 = non possédée) ;
  * ses valeurs viennent de `weaponData.ts`, les dégâts et la cadence sont modulés par les caractéristiques du héros.
@@ -84,8 +104,6 @@ export class Weapons {
   private shots: Shot[] = [];
   private shotMesh: THREE.InstancedMesh;
   private spearMesh: THREE.InstancedMesh;
-  private orbMesh: THREE.InstancedMesh;
-  private haloMesh: THREE.InstancedMesh;
   private mines: Mine[] = [];
   /** Où la dernière pose a eu lieu (null : pas encore de pose). */
   private lastMineDrop: { x: number; z: number } | null = null;
@@ -109,25 +127,18 @@ export class Weapons {
       new THREE.MeshBasicMaterial({ color: 0xfff27a }),
       MAX_SHOTS,
     );
-    // Pointe vers +Z, comme la direction de tir.
     this.spearMesh = new THREE.InstancedMesh(
-      new THREE.ConeGeometry(0.25, 1.8, 8).rotateX(Math.PI / 2),
+      tridentGeometry(),
       new THREE.MeshBasicMaterial({ color: 0xff9d4d }),
       MAX_SHOTS,
     );
-    this.orbMesh = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(ORB_RADIUS, 1),
-      new THREE.MeshBasicMaterial({ color: 0x6fe9ff }),
-      MAX_ORBS,
-    );
-    // Lueur autour des orbes et traînée des projectiles : additifs, donc lumineux sur le sol sombre.
+    // Traînée des projectiles : additive, donc lumineuse sur le sol sombre.
     const glow = (color: number, opacity: number) =>
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
-    this.haloMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(ORB_RADIUS * 2, 12, 8), glow(0x6fe9ff, 0.28), MAX_ORBS);
     // Cône dont la pointe regarde vers l'arrière (-Z) : posé derrière le projectile, il dessine sa traînée.
     this.trailMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.5, 1, 8).rotateX(-Math.PI / 2), glow(0xffffff, 0.6), MAX_SHOTS);
     this.mineMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(MINE_RADIUS, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_MINES);
-    for (const mesh of [this.shotMesh, this.spearMesh, this.orbMesh, this.haloMesh, this.trailMesh, this.mineMesh]) {
+    for (const mesh of [this.shotMesh, this.spearMesh, this.trailMesh, this.mineMesh]) {
       mesh.count = 0;
       mesh.frustumCulled = false;
       scene.add(mesh);
@@ -187,17 +198,16 @@ export class Weapons {
     this.lastMineDrop = null;
     this.mineMesh.count = 0;
     this.ringAge = 1;
-    this.shotMesh.count = this.spearMesh.count = this.orbMesh.count = this.haloMesh.count = this.trailMesh.count = 0;
+    this.shotMesh.count = this.spearMesh.count = this.trailMesh.count = 0;
     this.auraDisc.visible = this.auraRing.visible = false;
   }
 
   update(dt: number, time: number, player: Player, enemies: Enemies): void {
     // Les ennemis ont fini de bouger pour cette image : on les range une fois pour toutes les recherches des armes.
     enemies.reindex();
-    this.launcher('rifle', dt, player, enemies, RANGE);
-    this.launcher('spear', dt, player, enemies, SPEAR_RANGE);
+    this.launcher('rifle', dt, player, enemies, RIFLE_RANGE);
+    this.launcher('spear', dt, player, enemies, TRIDENT_RANGE);
     this.moveShots(dt, enemies);
-    this.updateOrbs(time, player, enemies);
     this.updateAura(dt, player, enemies);
     this.updateMines(dt, time, player, enemies);
     this.render(time);
@@ -209,7 +219,7 @@ export class Weapons {
     return level > 0 ? (weaponDef(id)?.levels[level - 1] ?? null) : null;
   }
 
-  /** Armes qui tirent sur l'ennemi le plus proche : carabine et lance. */
+  /** Armes qui tirent sur l'ennemi le plus proche : carabine et trident. */
   private launcher(id: ShotKind, dt: number, player: Player, enemies: Enemies, range: number): void {
     const w = this.stats(id);
     if (!w) return;
@@ -229,8 +239,8 @@ export class Weapons {
   /** Tire en direction de `target`. Renvoie l'angle du tir. */
   private fire(kind: ShotKind, w: WeaponLevel, player: Player, target: Enemy): number {
     const base = Math.atan2(target.z - player.z, target.x - player.x);
-    const def = kind === 'rifle' ? RIFLE : SPEAR;
-    const radius = kind === 'rifle' ? RIFLE.radius : w.area;
+    const rifle = kind === 'rifle';
+    const def = rifle ? RIFLE : TRIDENT;
     for (let i = 0; i < w.count && this.shots.length < MAX_SHOTS; i++) {
       // Les projectiles supplémentaires partent en éventail autour de la cible.
       const a = base + (i - (w.count - 1) / 2) * def.spread;
@@ -241,9 +251,9 @@ export class Weapons {
         vx: Math.cos(a) * def.speed,
         vz: Math.sin(a) * def.speed,
         speed: def.speed,
-        radius,
+        radius: rifle ? RIFLE.radius : w.area / 2,
         damage: player.stats.damage * w.damage,
-        life: def.life,
+        left: rifle ? RIFLE_RANGE : TRIDENT_RANGE,
         pierce: w.pierce,
         hit: new Set(),
       });
@@ -254,25 +264,24 @@ export class Weapons {
   private moveShots(dt: number, enemies: Enemies): void {
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];
-      s.x += s.vx * dt;
-      s.z += s.vz * dt;
-      s.life -= dt;
+      const travel = Math.min(s.speed * dt, s.left);
+      s.x += (s.vx / s.speed) * travel;
+      s.z += (s.vz / s.speed) * travel;
+      s.left -= travel;
 
-      let dead = s.life <= 0;
-      if (!dead) {
-        // Seuls les ennemis proches du tir, dans l'ordre de la liste (comme un parcours complet).
-        const near = enemies.nearby(s.x, s.z, s.radius);
-        for (let k = 0; k < near; k++) {
-          const e = enemies.list[enemies.nearIds[k]];
-          if (e.hp <= 0 || s.hit.has(e)) continue;
-          const reach = e.radius + s.radius;
-          if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > reach * reach) continue;
-          enemies.hit(e, s.damage, s.vx / s.speed, s.vz / s.speed);
-          s.hit.add(e);
-          if (s.pierce-- <= 0) {
-            dead = true;
-            break;
-          }
+      let dead = s.left <= 0;
+      // Seuls les ennemis proches du tir, dans l'ordre de la liste (comme un parcours complet).
+      const near = enemies.nearby(s.x, s.z, s.radius);
+      for (let k = 0; k < near; k++) {
+        const e = enemies.list[enemies.nearIds[k]];
+        if (e.hp <= 0 || s.hit.has(e)) continue;
+        const reach = e.radius + s.radius;
+        if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > reach * reach) continue;
+        enemies.hit(e, s.damage, s.vx / s.speed, s.vz / s.speed);
+        s.hit.add(e);
+        if (s.pierce-- <= 0) {
+          dead = true;
+          break;
         }
       }
       if (dead) {
@@ -282,35 +291,7 @@ export class Weapons {
     }
   }
 
-  private updateOrbs(time: number, player: Player, enemies: Enemies): void {
-    const w = this.stats('orbs');
-    const orbs = w ? Math.min(w.count, MAX_ORBS) : 0;
-    for (let i = 0; i < orbs; i++) {
-      const a = time * ORB_SPEED + (i * Math.PI * 2) / orbs;
-      const ox = player.x + Math.cos(a) * w!.area;
-      const oz = player.z + Math.sin(a) * w!.area;
-      const near = enemies.nearby(ox, oz, ORB_RADIUS);
-      for (let k = 0; k < near; k++) {
-        const e = enemies.list[enemies.nearIds[k]];
-        if (e.hp <= 0 || e.orbCooldown > 0) continue;
-        const reach = e.radius + ORB_RADIUS;
-        const dx = e.x - ox;
-        const dz = e.z - oz;
-        if (dx * dx + dz * dz > reach * reach) continue;
-        const d = Math.hypot(e.x - player.x, e.z - player.z) || 1;
-        enemies.hit(e, player.stats.damage * w!.damage, (e.x - player.x) / d, (e.z - player.z) / d);
-        e.orbCooldown = w!.interval * player.stats.cooldown;
-      }
-      this.orbMesh.setMatrixAt(i, this.m.makeTranslation(ox, 0.9, oz));
-      // La lueur bat doucement.
-      this.haloMesh.setMatrixAt(i, this.m.compose(this.p.set(ox, 0.9, oz), this.q.identity(), this.s.setScalar(0.85 + 0.15 * Math.sin(time * 6 + i))));
-    }
-    this.orbMesh.count = this.haloMesh.count = orbs;
-    this.orbMesh.instanceMatrix.needsUpdate = true;
-    this.haloMesh.instanceMatrix.needsUpdate = true;
-  }
-
-  /** Aura : à chaque pulsation, blesse et repousse tous les ennemis proches. */
+  /** Aura : à chaque pulsation, blesse tous les ennemis proches, sans les repousser (un héros arrêté les tiendrait à distance). */
   private updateAura(dt: number, player: Player, enemies: Enemies): void {
     const w = this.stats('aura');
     this.auraDisc.visible = !!w;
@@ -329,11 +310,8 @@ export class Weapons {
       const near = enemies.nearby(player.x, player.z, w.area);
       for (let k = 0; k < near; k++) {
         const e = enemies.list[enemies.nearIds[k]];
-        const dx = e.x - player.x;
-        const dz = e.z - player.z;
-        const d = Math.hypot(dx, dz) || 0.0001;
-        if (e.hp <= 0 || d > w.area + e.radius) continue;
-        enemies.hit(e, player.stats.damage * w.damage, dx / d, dz / d);
+        if (e.hp <= 0 || Math.hypot(e.x - player.x, e.z - player.z) > w.area + e.radius) continue;
+        enemies.hit(e, player.stats.damage * w.damage, 0, 0);
         touched = true;
       }
       // Sans ennemi à portée, l'aura attend ; la pulsation suivante se déclenche dès qu'il en vient un.
@@ -363,7 +341,7 @@ export class Weapons {
         // parcouru assez de chemin depuis la dernière pose, et des ennemis doivent rôder.
         const last = this.lastMineDrop;
         const travelled = !last || Math.hypot(player.x - last.x, player.z - last.z) >= MINE_SPACING;
-        if (player.moving && travelled && enemies.nearest(player.x, player.z, RANGE + 4)) {
+        if (player.moving && travelled && enemies.nearest(player.x, player.z, MINE_WATCH)) {
           // Derrière le héros, dans le sens contraire à sa marche.
           const backX = player.x - Math.sin(player.group.rotation.y) * MINE_BEHIND;
           const backZ = player.z - Math.cos(player.group.rotation.y) * MINE_BEHIND;
@@ -440,7 +418,7 @@ export class Weapons {
       this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(s.vx, s.vz));
       // Traînée : un cône posé derrière le projectile.
       const length = s.kind === 'rifle' ? 2.4 : 3.6;
-      const width = s.kind === 'rifle' ? 0.22 : s.radius * 1.6;
+      const width = s.kind === 'rifle' ? 0.22 : 0.4;
       const back = length / 2 / s.speed;
       this.v.set(s.x - s.vx * back, 0.9, s.z - s.vz * back);
       this.trailMesh.setMatrixAt(trails, this.m.compose(this.v, this.q, this.s.set(width, width, length)));
@@ -449,8 +427,9 @@ export class Weapons {
         this.s.set(1, 1, 2.2);
         this.shotMesh.setMatrixAt(bullets++, this.m.compose(this.p, this.q, this.s));
       } else {
-        const width = s.radius / 0.5;
-        this.s.set(width, width, 1);
+        // Le dessin a la largeur du coup.
+        const width = (s.radius * 2) / TRIDENT_SHAPE_WIDTH;
+        this.s.set(width, 1, 1);
         this.spearMesh.setMatrixAt(spears++, this.m.compose(this.p, this.q, this.s));
       }
     }

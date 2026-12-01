@@ -8,6 +8,7 @@ import {
   buyShopItem,
   chooseCharacter,
   chooseDifficulty,
+  chooseSpecial,
   chooseWeapon,
   defaultSave,
   exportSave,
@@ -18,6 +19,7 @@ import {
   SHOP_GROWTH,
   runReward,
   selectedDifficulty,
+  selectedSpecial,
   selectedWeapon,
   shopCost,
   startingStats,
@@ -25,6 +27,7 @@ import {
 } from '../src/meta';
 import { CHEST_PRICE } from '../src/chests';
 import { baseStats } from '../src/player';
+import { SPECIALS } from '../src/specialData';
 import { WEAPONS } from '../src/weaponData';
 
 function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
@@ -90,7 +93,7 @@ describe('Sauvegarde', () => {
     // La lance n'est pas débloquée : arme et difficulté par défaut.
     expect(save.weapon).toBe('rifle');
     expect(save.difficulty).toBe('normal');
-    expect(loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify({ weapons: ['orbs'], weapon: 'orbs', difficulty: 'hard' }) }))).toMatchObject({ weapon: 'orbs', difficulty: 'hard' });
+    expect(loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify({ weapons: ['aura'], weapon: 'aura', difficulty: 'hard' }) }))).toMatchObject({ weapon: 'aura', difficulty: 'hard' });
   });
 
   it('ne plante pas si le stockage refuse l’écriture', () => {
@@ -324,14 +327,13 @@ describe('Équilibre des prix', () => {
     expect(early).toBeLessThan(BEGINNER);
   });
 
-  it('étage le prix des armes : la première en une partie de débutant, la dernière en quelques-unes', () => {
+  it('étage le prix des armes : la première en deux parties de débutant au plus, la dernière en quelques-unes', () => {
     const paid = WEAPONS.filter((w) => w.cost > 0 && !w.chest).sort((a, b) => a.cost - b.cost);
     expect(paid.map((w) => [w.id, w.cost])).toEqual([
-      ['orbs', 400],
       ['aura', 1200],
       ['spear', 3000],
     ]);
-    expect(paid[0].cost).toBeLessThanOrEqual(BEGINNER);
+    expect(paid[0].cost).toBeLessThanOrEqual(BEGINNER * 2);
     expect(paid[paid.length - 1].cost).toBeLessThanOrEqual(BEGINNER * 4);
     expect(paid[paid.length - 1].cost).toBeLessThan(GOOD);
   });
@@ -422,6 +424,113 @@ describe('Armes de départ', () => {
     expect(save.gold).toBe(10);
     expect(save.weapons).toEqual(['rifle', 'aura']);
     expect(chooseWeapon(save, 'inconnue')).toBe('denied');
+  });
+});
+
+describe('La Lance devenue Trident', () => {
+  it('garde l’arme possédée, choisie, et ses trophées', () => {
+    const raw = JSON.stringify({ weapons: ['rifle', 'spear'], weapon: 'spear', legend: { spear: ['hard'] } });
+    const save = loadSave(memoryStorage({ [SAVE_KEY]: raw }));
+    expect(save).toMatchObject({ weapons: ['rifle', 'spear'], weapon: 'spear', legend: { spear: ['hard'] } });
+    expect(selectedWeapon(save).name).toBe('Trident');
+  });
+});
+
+describe('Retrait des Gardiens', () => {
+  const old = { gold: 100, weapons: ['rifle', 'orbs', 'aura'], weapon: 'orbs', legend: { orbs: ['hard'], aura: ['easy'] }, bestTime: 90 };
+
+  it('rend les 400 pièces, retire l’arme et ses trophées, et choisit la Carabine', () => {
+    const save = loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify(old) }));
+    expect(save).toMatchObject({ gold: 500, weapons: ['rifle', 'aura'], weapon: 'rifle', bestTime: 90 });
+    expect(save.legend).toEqual({ aura: ['easy'] });
+  });
+
+  it('ne rembourse qu’une fois', () => {
+    const storage = memoryStorage({ [SAVE_KEY]: JSON.stringify(old) });
+    persistSave(storage, loadSave(storage));
+    persistSave(storage, loadSave(storage));
+    expect(loadSave(storage).gold).toBe(500);
+  });
+
+  it('garde l’arme choisie si ce n’était pas les Gardiens', () => {
+    const save = loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify({ ...old, weapon: 'aura' }) }));
+    expect(save).toMatchObject({ gold: 500, weapon: 'aura' });
+  });
+
+  it('rembourse aussi une ancienne sauvegarde importée', () => {
+    const save = importSave(exportSave({ ...defaultSave(), ...old }));
+    expect(save).toMatchObject({ gold: 500, weapons: ['rifle', 'aura'], weapon: 'rifle' });
+  });
+
+  it('ne change rien à une sauvegarde sans les Gardiens', () => {
+    const kept = { gold: 100, weapons: ['rifle', 'aura'], weapon: 'aura', legend: { aura: ['easy'] } };
+    expect(loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify(kept) }))).toMatchObject(kept);
+  });
+});
+
+describe('Pouvoirs spéciaux de départ', () => {
+  it('a l’Explosion, gratuite, débloquée et choisie par défaut', () => {
+    expect(defaultSave().specials).toEqual(['blast']);
+    expect(defaultSave().special).toBe('blast');
+    expect(selectedSpecial(defaultSave()).id).toBe('blast');
+    expect(SPECIALS.filter((s) => s.cost === 0 && !s.chest).map((s) => s.id)).toEqual(['blast']);
+  });
+
+  it('achète puis sélectionne un pouvoir verrouillé, sans rien débiter s’il manque de l’or', () => {
+    const save = defaultSave();
+    const chain = SPECIALS.find((s) => s.id === 'chain')!;
+    save.gold = chain.cost - 1;
+    expect(chooseSpecial(save, 'chain')).toBe('denied');
+    expect(save.special).toBe('blast');
+    expect(save.gold).toBe(chain.cost - 1);
+    expect(save.specials).toEqual(['blast']);
+
+    save.gold = chain.cost + 10;
+    expect(chooseSpecial(save, 'chain')).toBe('bought');
+    expect(save.gold).toBe(10);
+    expect(save.special).toBe('chain');
+    // Revenir sur un pouvoir déjà débloqué est gratuit.
+    expect(chooseSpecial(save, 'blast')).toBe('selected');
+    expect(chooseSpecial(save, 'chain')).toBe('selected');
+    expect(save.gold).toBe(10);
+    expect(save.specials).toEqual(['blast', 'chain']);
+    expect(chooseSpecial(save, 'inconnu')).toBe('denied');
+  });
+
+  it('ne vend jamais un pouvoir de coffre, même à qui a assez d’or', () => {
+    const save = defaultSave();
+    save.gold = 1e9;
+    expect(chooseSpecial(save, 'dash')).toBe('denied');
+    expect(chooseSpecial(save, 'beam')).toBe('denied');
+    expect(save.gold).toBe(1e9);
+    // Une fois trouvé dans un coffre, il se choisit gratuitement.
+    save.specials.push('dash');
+    expect(chooseSpecial(save, 'dash')).toBe('selected');
+    expect(save.special).toBe('dash');
+  });
+
+  it('se sauvegarde, et survit à l’export et à l’import', () => {
+    const save = defaultSave();
+    save.specials.push('freeze', 'beam');
+    save.special = 'beam';
+    const storage = memoryStorage();
+    persistSave(storage, save);
+    expect(loadSave(storage)).toMatchObject({ specials: ['blast', 'freeze', 'beam'], special: 'beam' });
+    expect(importSave(exportSave(save))).toMatchObject({ specials: ['blast', 'freeze', 'beam'], special: 'beam' });
+  });
+
+  it('nettoie une ancienne sauvegarde, des identifiants inconnus et un pouvoir choisi qu’on ne possède pas', () => {
+    // Ancienne sauvegarde : aucun pouvoir noté, on retrouve l'Explosion.
+    const old = loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify({ gold: 5 }) }));
+    expect(old).toMatchObject({ gold: 5, specials: ['blast'], special: 'blast' });
+    const raw = JSON.stringify({ specials: ['freeze', 'rayon-de-la-mort', 7], special: 'regen' });
+    const save = loadSave(memoryStorage({ [SAVE_KEY]: raw }));
+    expect(save.specials).toEqual(['blast', 'freeze']);
+    // La Régénération n'est pas débloquée : retour à l'Explosion.
+    expect(save.special).toBe('blast');
+    expect(loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify({ specials: 'nimporte quoi', special: 12 }) }))).toMatchObject({ specials: ['blast'], special: 'blast' });
+    // Explosion reste toujours possédée, même si la sauvegarde ne la liste pas.
+    expect(loadSave(memoryStorage({ [SAVE_KEY]: JSON.stringify({ specials: ['freeze'], special: 'freeze' }) })).specials).toEqual(['blast', 'freeze']);
   });
 });
 
