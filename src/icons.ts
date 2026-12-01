@@ -241,7 +241,7 @@ export const ICONS: Record<IconName, string> = {
   /** Éclair (Célérité). */
   bolt: color(
     '<path d="M38 3L14 35H29L23 61L50 25H35Z" fill="#ffe94d"/>' +
-      '<path d="M33 12L22 29" fill="none" stroke="#fff9c4" stroke-width="3"/>',
+      '<path d="M31.5 17L22.5 29" fill="none" stroke="#fff9c4" stroke-width="3"/>',
   ),
 
   /** Basket (Agilité) : une chaussure de course rouge. */

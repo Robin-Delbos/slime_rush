@@ -12,10 +12,8 @@ export interface SpecialDef {
   desc: string;
   /** Prix de déblocage au menu (0 = disponible dès le départ). */
   cost: number;
-  /** Pouvoir exclusif aux coffres : absent de la boutique, invisible au menu tant qu'il n'est pas trouvé. */
+  /** Pouvoir exclusif aux coffres : jamais à vendre ; visible au menu, mais pas choisissable tant qu'il n'est pas trouvé. */
   chest?: boolean;
-  /** Chance de sortir d'un coffre (de 0 à 1), pour un pouvoir `chest` : fixe, indépendante des autres pouvoirs. */
-  chestChance?: number;
   /** Points d'XP d'ennemis à tuer pour remplir la jauge (un slime vaut 1, un orc 6). */
   charge: number;
   /** `point` : l'effet est à l'endroit touché ; `none` : il n'a pas de visée (se déclenche n'importe où sur le terrain). */
@@ -43,7 +41,7 @@ const BLAST_ICON = svg(
 /** Foudre en chaîne : un éclair jaune qui rebondit entre deux nœuds d'énergie. */
 const CHAIN_ICON = svg(
   '<path d="M37 4L16 34H29L23 60L48 26H34Z" fill="#ffe94d"/>' +
-    '<path d="M30 14L26 24M31 38L28 48" fill="none" stroke="#fff6c8" stroke-width="2"/>' +
+    '<path d="M31.5 17L26.5 24M31 38L28 48" fill="none" stroke="#fff6c8" stroke-width="2"/>' +
     '<circle cx="9" cy="22" r="4.5" fill="#7ad4ff"/>' +
     '<circle cx="55" cy="44" r="4.5" fill="#7ad4ff"/>' +
     '<path d="M13 23L20 27M51 42L45 38" fill="none" stroke="#7ad4ff" stroke-width="2.5"/>',
@@ -78,9 +76,6 @@ const BEAM_ICON = svg(
     '<circle cx="14" cy="32" r="11" fill="#7a4dff"/>' +
     '<circle cx="14" cy="32" r="5" fill="#fff" stroke="none"/>',
 );
-
-/** Chance de sortir d'un coffre, pour chacun des pouvoirs exclusifs (deux fois 0,5 % : 1 % de pouvoir spécial par coffre). */
-export const CHEST_SPECIAL_CHANCE = 0.005;
 
 /**
  * Pouvoirs, dans l'ordre d'affichage. Pour en ajouter un : une entrée ici, ses effets dans `specials.ts`
@@ -127,7 +122,7 @@ export const SPECIALS: SpecialDef[] = [
     aim: 'none',
     color: 0x5ee07a,
   },
-  // Pouvoirs secrets : ils ne s'achètent pas, ils sortent des coffres (0,5 % chacun).
+  // Pouvoirs exclusifs : ils ne s'achètent pas, ils sortent des coffres (chances dans `CHEST_ODDS`, `chests.ts`).
   {
     id: 'dash',
     icon: DASH_ICON,
@@ -135,7 +130,6 @@ export const SPECIALS: SpecialDef[] = [
     desc: 'Fonce à travers les ennemis, intouchable',
     cost: 0,
     chest: true,
-    chestChance: CHEST_SPECIAL_CHANCE,
     charge: 40,
     aim: 'point',
     color: 0xff7a3d,
@@ -147,7 +141,6 @@ export const SPECIALS: SpecialDef[] = [
     desc: 'Un faisceau qui transperce tout',
     cost: 0,
     chest: true,
-    chestChance: CHEST_SPECIAL_CHANCE,
     charge: 50,
     aim: 'point',
     color: 0xff4dd8,

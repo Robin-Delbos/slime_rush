@@ -27,6 +27,12 @@ describe('Version du jeu', () => {
     expect(uiSource).toContain('VERSION_LABEL');
   });
 
+  it('est aussi affichée sur l’écran de fin de partie, sans pouvoir se toucher', () => {
+    const gameOver = indexHtml.slice(indexHtml.indexOf('id="overlay-gameover"'), indexHtml.indexOf('id="update-bar"'));
+    expect(gameOver).toMatch(/<p id="gameover-version"/);
+    expect(uiSource).toContain("el('gameover-version').textContent = VERSION_LABEL");
+  });
+
   it('n’est écrite nulle part ailleurs en dur : ni dans le code du jeu ni dans la page', () => {
     const files: Record<string, string> = { 'index.html': indexHtml, 'src/ui.ts': uiSource, 'src/game.ts': gameSource, 'src/meta.ts': metaSource };
     for (const [file, text] of Object.entries(files)) {

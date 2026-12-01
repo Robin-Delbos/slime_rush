@@ -11,6 +11,7 @@ import { CREDITS, THREE_LICENSE } from './credits';
 import { VERSION_LABEL } from './version';
 import { SPECIALS, specialDef } from './specialData';
 import { WEAPONS, weaponDef } from './weaponData';
+import { CHEST_HINT, specialLoadout, weaponLoadout } from './loadout';
 import type { Upgrade } from './upgrades';
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -224,6 +225,7 @@ export class Ui {
     this.fillChestOdds();
     this.bindChestScreens();
     el('version').textContent = VERSION_LABEL;
+    el('gameover-version').textContent = VERSION_LABEL;
     // La zone d'aperçu change avec la taille de l'écran (rotation du téléphone) : on recadre le héros.
     window.addEventListener('resize', () => requestAnimationFrame(() => this.syncPreview()));
     // Si l'écran des héros défile (écran très court), la fenêtre d'aperçu bouge : le héros la suit.
@@ -514,7 +516,7 @@ export class Ui {
     }
 
     const shownHero = CHARACTERS.find((c) => c.id === (this.tryHero ?? save.selected)) ?? CHARACTERS[0];
-    const hint = shownHero.chest && !save.unlocked.includes(shownHero.id) ? ' (à trouver dans les coffres)' : '';
+    const hint = shownHero.chest && !save.unlocked.includes(shownHero.id) ? CHEST_HINT : '';
     el('hero-desc').textContent = `${shownHero.name} : ${shownHero.desc}${hint}`;
 
     // Un aperçu devenu inutile (élément acquis entre-temps, par un coffre par exemple) disparaît.
@@ -522,15 +524,12 @@ export class Ui {
     if (this.trySpecial && save.specials.includes(this.trySpecial)) this.trySpecial = null;
     const weapons = el('weapons');
     weapons.replaceChildren();
-    for (const w of WEAPONS) {
-      const unlocked = save.weapons.includes(w.id);
-      // Une arme de coffre reste secrète tant qu'elle n'est pas trouvée.
-      if (w.chest && !unlocked) continue;
-      const selected = save.weapon === w.id;
-      const previewing = !unlocked && this.tryWeapon === w.id;
+    // Les armes des coffres sont là aussi, même pas encore trouvées : on peut les regarder, comme les héros des coffres.
+    const weaponView = weaponLoadout(save, this.tryWeapon);
+    for (const { id, unlocked, selected, previewing, status } of weaponView.cards) {
+      const w = weaponDef(id)!;
       const card = make('button', `weapon-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}${previewing ? ' previewing' : ''}`);
       card.dataset.id = w.id;
-      const status = selected ? 'Choisie' : unlocked ? 'Choisir' : `{coin} ${w.cost}`;
       card.append(iconElement('weapon-icon', w.icon), make('span', 'char-name', w.name), make('span', status === 'Choisir' ? 'char-status pick' : 'char-status', status));
       // Le badge n'apparaît que pour la difficulté avec laquelle le niveau 100 a été atteint.
       if (hasLegend(save, w.id)) {
@@ -540,7 +539,7 @@ export class Ui {
         card.append(badge);
       }
       card.addEventListener('click', () => {
-        // Une arme possédée se choisit tout de suite ; une arme payante se regarde seulement (le bouton « Acheter » l'achète).
+        // Une arme possédée se choisit tout de suite ; les autres se regardent seulement (le bouton « Acheter » achète une arme payante).
         if (unlocked) {
           this.tryWeapon = null;
           this.handlers.onSelectWeapon(w.id);
@@ -555,30 +554,25 @@ export class Ui {
     // Le nombre d'armes règle la taille des tuiles : elles restent toutes sur une ligne (voir `#weapons` dans style.css).
     weapons.style.setProperty('--count', String(Math.max(1, weapons.children.length)));
 
-    const chosen = WEAPONS.find((w) => w.id === save.weapon) ?? WEAPONS[0];
-    const triedWeapon = this.tryWeapon ? weaponDef(this.tryWeapon) : undefined;
-    const shownWeapon = triedWeapon ?? chosen;
+    const shownWeapon = weaponDef(weaponView.shownId)!;
     const weaponDesc = el('weapon-desc');
-    weaponDesc.replaceChildren(make('span', 'desc-name', `${shownWeapon.name} : `), shownWeapon.desc);
+    weaponDesc.replaceChildren(make('span', 'desc-name', `${shownWeapon.name} : `), shownWeapon.desc + weaponView.hint);
     // Le trophée du coin de la tuile n'a qu'une info-bulle (invisible au toucher) : la même information est écrite ici.
-    // Le badge ne vaut que pour la difficulté choisie, donc la mention aussi.
-    if (!triedWeapon && hasLegend(save, chosen.id)) weaponDesc.append(' · ', make('span', 'legend-note', '{trophy} Niveau 100 atteint'));
-    this.fillBuyButton('btn-buy-weapon', triedWeapon, (id) => {
+    // Le badge ne vaut que pour la difficulté choisie, donc la mention aussi. Un aperçu (arme pas encore possédée) n'en a pas.
+    if (shownWeapon.id === save.weapon && hasLegend(save, shownWeapon.id)) weaponDesc.append(' · ', make('span', 'legend-note', '{trophy} Niveau 100 atteint'));
+    this.fillBuyButton('btn-buy-weapon', weaponView.forSale, (id) => {
       this.tryWeapon = null;
       this.handlers.onSelectWeapon(id);
     });
 
-    // Pouvoirs spéciaux : mêmes cartes que les armes. Un pouvoir de coffre reste secret tant qu'il n'est pas trouvé.
+    // Pouvoirs spéciaux : mêmes cartes que les armes, ceux des coffres compris.
     const specials = el('specials');
     specials.replaceChildren();
-    for (const sp of SPECIALS) {
-      const unlocked = save.specials.includes(sp.id);
-      if (sp.chest && !unlocked) continue;
-      const selected = save.special === sp.id;
-      const previewing = !unlocked && this.trySpecial === sp.id;
+    const specialView = specialLoadout(save, this.trySpecial);
+    for (const { id, unlocked, selected, previewing, status } of specialView.cards) {
+      const sp = specialDef(id)!;
       const card = make('button', `weapon-card special-card${selected ? ' selected' : ''}${unlocked ? '' : ' locked'}${previewing ? ' previewing' : ''}`);
       card.dataset.id = sp.id;
-      const status = selected ? 'Choisi' : unlocked ? 'Choisir' : `{coin} ${sp.cost}`;
       card.append(iconElement('weapon-icon', sp.icon), make('span', 'char-name', sp.name), make('span', status === 'Choisir' ? 'char-status pick' : 'char-status', status));
       card.addEventListener('click', () => {
         if (unlocked) {
@@ -594,11 +588,9 @@ export class Ui {
     }
     // Au plus quatre cartes par ligne : au-delà, le pouvoir passe à la ligne au lieu de rétrécir.
     specials.style.setProperty('--cols', String(Math.min(4, Math.max(1, specials.children.length))));
-    const chosenSpecial = specialDef(save.special) ?? SPECIALS[0];
-    const triedSpecial = this.trySpecial ? specialDef(this.trySpecial) : undefined;
-    const shownSpecial = triedSpecial ?? chosenSpecial;
-    el('special-desc').replaceChildren(make('span', 'desc-name', `${shownSpecial.name} : `), shownSpecial.desc);
-    this.fillBuyButton('btn-buy-special', triedSpecial, (id) => {
+    const shownSpecial = specialDef(specialView.shownId)!;
+    el('special-desc').replaceChildren(make('span', 'desc-name', `${shownSpecial.name} : `), shownSpecial.desc + specialView.hint);
+    this.fillBuyButton('btn-buy-special', specialView.forSale, (id) => {
       this.trySpecial = null;
       this.handlers.onSelectSpecial(id);
     });
@@ -644,7 +636,7 @@ export class Ui {
    * Bouton « Acheter » d'une arme ou d'un pouvoir regardé sans être acheté (caché s'il n'y en a pas). Seul lui achète ; il est
    * grisé quand l'or manque, et son texte ne contient que le prix (la pièce est sur la carte).
    */
-  private fillBuyButton(id: string, tried: { id: string; cost: number } | undefined, buy: (id: string) => void): void {
+  private fillBuyButton(id: string, tried: { id: string; cost: number } | null, buy: (id: string) => void): void {
     const button = el<HTMLButtonElement>(id);
     button.classList.toggle('hidden', !tried);
     if (!tried) return;
@@ -939,7 +931,9 @@ private clearChestTimers(): void {
    */
   private chestImpact(): void {
     const chest = this.revealStage.querySelector<HTMLElement>('.reveal-chest');
-    if (!chest || this.revealFlow?.phase !== 'tension') return;
+    const flow = this.revealFlow;
+    if (!chest || flow?.phase !== 'tension') return;
+    const index = flow.index;
     const rect = chest.getBoundingClientRect();
     const fx = el('reveal-fx');
     const baseX = rect.left + rect.width / 2;
@@ -966,6 +960,8 @@ private clearChestTimers(): void {
     // Une secousse franche à l'impact, puis un tremblement continu pendant le grondement.
     this.reveal.classList.add('quake');
     this.later(420, () => {
+      // Coffre ouvert au toucher entre-temps : la secousse est désormais celle de l'éclat, qui s'arrête toute seule.
+      if (!flow.stillShaking(index)) return;
       this.reveal.classList.remove('quake');
       this.reveal.classList.add('rumbling');
     });

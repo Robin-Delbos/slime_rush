@@ -175,7 +175,7 @@
         <section id="panel-chests" class="tab-panel hidden" role="tabpanel">
           <div id="chest-preview" class="chest-preview" aria-hidden="true"></div>
           <p class="hint">
-            Amulettes, apparences, pièces… et peut-être un héros, une arme secrète ou un pouvoir spécial
+            Amulettes, apparences, pièces… et peut-être un héros, une arme ou un pouvoir spécial exclusif
             <button id="btn-chest-odds" class="info-btn" aria-label="Probabilités du contenu" aria-expanded="false" aria-controls="chest-odds">i</button>
           </p>
           <div id="chest-odds" class="odds hidden">
@@ -317,6 +317,8 @@
           <button id="btn-menu" class="btn btn-alt">Menu</button>
           <button id="btn-restart" class="btn">Rejouer</button>
         </div>
+        <!-- Version du jeu, en petit tout en bas (pour les retours des testeurs) ; elle ne se touche pas. -->
+        <p id="gameover-version" class="end-version"></p>
       </div>
 
       <!-- Nouvelle version publiée : montré au menu et en fin de partie seulement (voir src/updateui.ts). -->

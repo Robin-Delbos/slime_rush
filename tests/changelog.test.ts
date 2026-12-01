@@ -46,6 +46,29 @@ describe('Journal des nouveautés', () => {
     }
   });
 
+  it('annonce en 0.11.0 la meilleure chance d’obtenir le second pouvoir des coffres', () => {
+    const release = CHANGELOG.find((r) => r.version === '0.11.0');
+    expect(release?.changes).toContainEqual({ kind: 'change', text: expect.stringContaining('de 0,5 % à 1 %') });
+  });
+
+  it('annonce en 0.11.0 les armes et pouvoirs des coffres visibles au menu', () => {
+    const release = CHANGELOG.find((r) => r.version === '0.11.0');
+    expect(release?.changes).toContainEqual({ kind: 'change', text: expect.stringContaining('apparaissent au menu') });
+  });
+
+  it('dit les armes et pouvoirs des coffres « exclusifs », jamais « secrets »', () => {
+    for (const release of CHANGELOG) {
+      for (const change of release.changes) expect(change.text, `${release.version} : ${change.text}`).not.toMatch(/secr[eè]t/i);
+    }
+  });
+
+  it('annonce en 0.11.0 la version en fin de partie, le tremblement corrigé, le badge et l’icône de la Foudre', () => {
+    const changes = CHANGELOG.find((r) => r.version === '0.11.0')?.changes ?? [];
+    for (const [kind, part] of [['new', 'en fin de partie'], ['fix', 'trembler'], ['fix', '« ! » de la Boutique'], ['change', 'Foudre en chaîne'], ['change', 'Célérité']]) {
+      expect(changes, part).toContainEqual({ kind, text: expect.stringContaining(part) });
+    }
+  });
+
   it('écrit la date en français', () => {
     expect(formatReleaseDate('2026-11-21')).toBe('21 novembre 2026');
     expect(formatReleaseDate('2026-01-05')).toBe('5 janvier 2026');

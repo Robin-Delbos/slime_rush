@@ -151,9 +151,8 @@ describe('Contenu des coffres', () => {
     expect(CHEST_PRICE).toBe(1000);
     expect(CHEST_BUNDLE).toEqual({ count: 3, price: 2500 });
     expect(CHEST_BUNDLE.price).toBeLessThan(CHEST_PRICE * CHEST_BUNDLE.count);
-    expect(CHEST_ODDS.weapon).toBeCloseTo(0.01);
-    expect(CHEST_ODDS.character).toBeCloseTo(0.05);
-    expect(CHEST_ODDS.weapon + CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character).toBeLessThan(1);
+    expect(CHEST_ODDS).toEqual({ weapon: 0.01, amulet: 0.38, cosmetic: 0.32, character: 0.05, special: 0.01 });
+    expect(CHEST_ODDS.weapon +CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character).toBeLessThan(1);
     expect(chestPrice(1)).toBe(1000);
     expect(chestPrice(3)).toBe(2500);
     expect(chestPrice(2)).toBeNull();
@@ -178,26 +177,35 @@ describe('Contenu des coffres', () => {
     expect(rollChest(defaultSave(), dice(0.95, 0.3, 0.5)).type).toBe('coins');
   });
 
-  it('donne la Ruée avec 0,5 % de chances et le Rayon dévastateur avec 0,5 % (tranches fixes, juste après les héros)', () => {
+  it('donne la Ruée ou le Rayon dévastateur avec 1 % de chances en tout (juste après les héros), le second dé choisit', () => {
     expect(missingChestSpecials(defaultSave())).toEqual(['dash', 'beam']);
-    // Tranche des pouvoirs : de 0,76 à 0,77. Les premiers 0,5 % sont la Ruée, les suivants le Rayon.
-    expect(rollChest(defaultSave(), dice(0.7625, 0))).toEqual({ type: 'special', id: 'dash' });
-    expect(rollChest(defaultSave(), dice(0.7675, 0))).toEqual({ type: 'special', id: 'beam' });
+    // Tranche des pouvoirs : de 0,76 à 0,77, la même pour les deux.
+    for (const roll of [0.7625, 0.7675]) {
+      expect(rollChest(defaultSave(), dice(roll, 0))).toEqual({ type: 'special', id: 'dash' });
+      expect(rollChest(defaultSave(), dice(roll, 0.9))).toEqual({ type: 'special', id: 'beam' });
+    }
     expect(rollChest(defaultSave(), dice(0.7725, 0.3, 0.5)).type).toBe('coins');
     expect(rollChest(defaultSave(), dice(0.7575, 0.3, 0.5)).type).not.toBe('special');
   });
 
-  it('un pouvoir déjà obtenu ne ressort jamais : sa tranche donne des pièces, sans doubler la chance de l’autre', () => {
+  it.each([
+    ['dash', 'beam'],
+    ['beam', 'dash'],
+  ])('avec %s déjà obtenu, toute la tranche des pouvoirs donne %s, jamais deux fois le même', (owned, missing) => {
     const save = defaultSave();
-    save.specials.push('dash');
-    expect(missingChestSpecials(save)).toEqual(['beam']);
-    expect(rollChest(save, dice(0.7625, 0.3, 0.5)).type).toBe('coins');
-    // L'autre pouvoir garde sa tranche de 0,5 %, ni plus ni moins.
-    expect(rollChest(save, dice(0.7675, 0)).type).toBe('special');
+    save.specials.push(owned);
+    expect(missingChestSpecials(save)).toEqual([missing]);
+    for (const roll of [0.7601, 0.7625, 0.7675, 0.7699]) {
+      for (const second of [0, 0.9]) expect(rollChest(save, dice(roll, second))).toEqual({ type: 'special', id: missing });
+    }
     expect(rollChest(save, dice(0.7725, 0.3, 0.5)).type).toBe('coins');
-    save.specials.push('beam');
+  });
+
+  it('donne des pièces dans la tranche des pouvoirs quand les deux sont obtenus', () => {
+    const save = defaultSave();
+    save.specials.push('dash', 'beam');
     expect(missingChestSpecials(save)).toEqual([]);
-    expect(rollChest(save, dice(0.7675, 0.3, 0.5)).type).toBe('coins');
+    for (const roll of [0.7625, 0.7675]) expect(rollChest(save, dice(roll, 0.3, 0.5)).type).toBe('coins');
   });
 
   it('range le pouvoir trouvé dans la sauvegarde sans le choisir, et sans doublon', () => {
@@ -208,7 +216,7 @@ describe('Contenu des coffres', () => {
     expect(save.special).toBe('blast');
   });
 
-  it('chaque pouvoir de coffre sort environ une fois sur 200, et la carte est mythique', () => {
+  it('sans aucun pouvoir, chacun sort environ une fois sur 200 ; le dernier manquant une fois sur 100 ; la carte est mythique', () => {
     const n = 200000;
     const found: Record<string, number> = { dash: 0, beam: 0 };
     for (let i = 0; i < n; i++) {
@@ -217,6 +225,18 @@ describe('Contenu des coffres', () => {
     }
     for (const id of ['dash', 'beam']) expect(found[id] / n, id).toBeGreaterThan(0.0035);
     for (const id of ['dash', 'beam']) expect(found[id] / n, id).toBeLessThan(0.0065);
+    // Le pouvoir manquant, une fois l'autre trouvé : environ une fois sur 100.
+    const save = defaultSave();
+    save.specials.push('dash');
+    let missing = 0;
+    for (let i = 0; i < n; i++) {
+      const reward = rollChest(save, random);
+      if (reward.type !== 'special') continue;
+      expect(reward.id).toBe('beam');
+      missing++;
+    }
+    expect(missing / n).toBeGreaterThan(0.0085);
+    expect(missing / n).toBeLessThan(0.0115);
     const view = rewardView({ type: 'special', id: 'dash' });
     expect(view).toMatchObject({ title: 'Ruée', label: 'Nouveau pouvoir spécial !', tier: 'mythic' });
     expect(view.icon.startsWith('<svg')).toBe(true);
@@ -384,7 +404,7 @@ describe('Ouverture des coffres', () => {
 
 describe('Affichage du contenu', () => {
   it('annonce chaque contenu en gros sur la carte plein écran', () => {
-    expect(rewardView({ type: 'weapon', id: 'mines' }).label).toBe('Nouvelle arme secrète !');
+    expect(rewardView({ type: 'weapon', id: 'mines' }).label).toBe('Nouvelle arme exclusive !');
     expect(rewardView({ type: 'amulet', id: 'sage' }).label).toBe('Amulette');
     expect(rewardView({ type: 'cosmetic', category: 'dust', id: 'ash' }).label).toBe('Nouvelle apparence');
     expect(rewardView({ type: 'coins', amount: 300 }).label).toBe('Pièces');

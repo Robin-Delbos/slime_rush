@@ -5,7 +5,7 @@ import { BOSS_FROZEN_SPEED, BOSS_TYPES, Enemies, ICE_COLOR, ICE_FLASH_COLOR, pla
 import { baseStats } from '../src/player';
 import { resetRandom, seedRandom } from '../src/rng';
 import type { Run } from '../src/run';
-import { CHEST_SPECIAL_CHANCE, DEFAULT_SPECIAL, SPECIALS, specialDef } from '../src/specialData';
+import { DEFAULT_SPECIAL, SPECIALS, specialDef } from '../src/specialData';
 import {
   BEAM_DAMAGE,
   BEAM_HALF_WIDTH,
@@ -70,7 +70,7 @@ describe('Pouvoirs spéciaux : catalogue', () => {
       expect(s.icon.startsWith('<svg')).toBe(true);
       expect(s.charge).toBeGreaterThan(0);
       // Un pouvoir se paie ou se trouve : jamais les deux, jamais ni l'un ni l'autre (sauf celui de départ).
-      if (s.chest) expect(s.chestChance).toBe(CHEST_SPECIAL_CHANCE);
+      if (s.chest) expect(s.cost).toBe(0);
       else if (s.id !== DEFAULT_SPECIAL) expect(s.cost).toBeGreaterThan(0);
     }
   });

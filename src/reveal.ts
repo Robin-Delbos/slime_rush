@@ -48,6 +48,14 @@ export class RevealFlow {
     return this.total > 1 ? `${this.index + 1} / ${this.total}` : '';
   }
 
+  /**
+   * Le coffre `index` tremble-t-il encore ? Les effets programmés pendant sa tension (tremblement de l'écran) ne doivent
+   * plus partir s'il a été ouvert entre-temps : un tremblement posé après l'éclat ne s'arrêterait jamais.
+   */
+  stillShaking(index: number): boolean {
+    return this.index === index && this.phase === 'tension';
+  }
+
   /** Un toucher pendant la tension ouvre le coffre sans attendre. Renvoie false si ce n'était pas le moment. */
   openNow(): boolean {
     if (this.phase !== 'tension') return false;

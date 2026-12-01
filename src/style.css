@@ -2583,6 +2583,31 @@ h2 {
   -webkit-user-select: text;
 }
 
+/* Version sur l'écran de fin de partie : en petit, tout en bas, hors du flux pour ne pas pousser le bilan. */
+.end-version {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(6px + env(safe-area-inset-bottom));
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+/* Écran bas (téléphone à l'horizontale) : le bilan descend jusqu'au bord, la version passe dans le coin en bas à droite, à côté
+   des boutons (centrés) et non dessous : elle ne peut pas les recouvrir et ne prend aucune hauteur. */
+@media (max-height: 480px) {
+  .end-version {
+    left: auto;
+    right: calc(8px + env(safe-area-inset-right));
+    bottom: calc(4px + env(safe-area-inset-bottom));
+    font-size: 10px;
+  }
+}
+
 /* Pied du menu : version et accès aux crédits. */
 .menu-foot {
   display: flex;
@@ -3163,7 +3188,7 @@ html[data-device='mobile'] #overlay-gameover {
   .overlay.menu {
     column-gap: 10px;
     row-gap: 4px;
-    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom))
+    padding: calc(6px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(7px + env(safe-area-inset-bottom))
       calc(12px + env(safe-area-inset-left));
   }
 
@@ -3252,8 +3277,10 @@ html[data-device='mobile'] #overlay-gameover {
     gap: 5px;
   }
 
+  /* Un peu d'air au-dessus des boutons, pour le badge « ! » de la Boutique (pris sur la marge du bas de l'écran). */
   .overlay.menu .main-actions {
     gap: 8px;
+    margin-top: 3px;
   }
 
   .diff-btn {
@@ -3271,12 +3298,13 @@ html[data-device='mobile'] #overlay-gameover {
     line-height: 1.15;
   }
 
-  /* Boutique et Collection : icône et nom côte à côte, pour moins de hauteur. */
+  /* Boutique et Collection : icône et nom côte à côte, pour moins de hauteur. Le contenu est un peu abaissé (marge en haut
+     seulement) : le badge « ! » tient au-dessus du nom. */
   .main-actions .side-btn {
     flex-direction: row;
     gap: 6px;
     min-width: 0;
-    padding: 3px 10px;
+    padding: 6px 10px 0;
     border-width: 2px;
     border-radius: 14px;
   }
@@ -3285,19 +3313,38 @@ html[data-device='mobile'] #overlay-gameover {
     font-size: 20px;
   }
 
-  /* Badge « ! » de la Boutique : plus petit, l'écart avec les difficultés est de 4 px. */
+  /* Badge « ! » de la Boutique : petit et haut perché, au-dessus du nom sans le recouvrir, et sous les difficultés. */
   .side-btn.ready::after {
-    top: -3px;
+    top: -5px;
     right: -3px;
-    width: 18px;
-    height: 18px;
-    font-size: 12px;
+    width: 16px;
+    height: 16px;
+    font-size: 11px;
   }
 
   .main-actions .btn {
     font-size: 17px;
     padding-top: 5px;
     padding-bottom: 5px;
+  }
+}
+
+/* Les plus petits téléphones : les trois rangées de pouvoirs (ceux des coffres compris) tiennent avec un logo plus petit et
+   des cartes un peu plus serrées. Ces règles doivent rester après le bloc ci-dessus. */
+@media (orientation: landscape) and (max-height: 360px) {
+  .overlay.menu .logo svg {
+    width: 120px;
+  }
+
+  #weapons,
+  #specials {
+    gap: 2px;
+  }
+
+  #weapons .weapon-card,
+  #specials .weapon-card {
+    padding-top: 1px;
+    padding-bottom: 1px;
   }
 }
 
@@ -3919,5 +3966,55 @@ button.version {
   .pill-icon svg {
     width: 16px;
     height: 16px;
+  }
+}
+
+/* ---------- Menu à la verticale sur téléphone : le héros reste visible ---------- */
+
+/* Avec les armes et les pouvoirs des coffres, les pouvoirs prennent deux rangées : logo plus petit et cartes plus basses, pour
+   que le héros garde sa place entre les pastilles et l'équipement. Ces règles doivent rester en fin de fichier. */
+@media (orientation: portrait) and (max-width: 520px) {
+  .overlay.menu {
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .overlay.menu .logo svg {
+    width: min(54vw, 210px);
+  }
+
+  .menu-top,
+  .menu-bottom {
+    gap: 6px;
+  }
+
+  .loadout {
+    gap: 4px;
+  }
+
+  .loadout-box {
+    gap: 3px;
+  }
+
+  #weapons .weapon-card,
+  #specials .weapon-card {
+    --icon: 28px;
+    grid-template-rows: calc(var(--icon) + 2px) 26px auto;
+    gap: 1px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    border-width: 2px;
+    border-radius: 12px;
+  }
+
+  #weapons .weapon-icon,
+  #specials .weapon-icon {
+    height: calc(var(--icon) + 2px);
+  }
+
+  #weapons .char-name,
+  #specials .char-name {
+    font-size: clamp(8.5px, calc((var(--w) - 14px) / 6.4), 11px);
+    line-height: 1.15;
   }
 }

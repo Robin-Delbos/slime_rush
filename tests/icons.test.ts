@@ -52,6 +52,47 @@ describe('Icônes : un SVG dessiné, jamais un emoji', () => {
   });
 });
 
+describe('Éclairs : Foudre en chaîne et Célérité', () => {
+  type Point = [number, number];
+
+  /** Sommets d'un contour fermé écrit avec M, L et H (coordonnées absolues). */
+  const corners = (d: string): Point[] => {
+    const out: Point[] = [];
+    for (const [, command, args] of d.matchAll(/([MLH])([^MLHZ]*)/g)) {
+      const [a, b] = args.trim().split(/\s+/).map(Number);
+      out.push(command === 'H' ? [a, out[out.length - 1][1]] : [a, b]);
+    }
+    return out;
+  };
+
+  const distanceToSegment = ([px, py]: Point, [ax, ay]: Point, [bx, by]: Point): number => {
+    const t = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+    return Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay)));
+  };
+
+  const inside = ([px, py]: Point, shape: Point[]): boolean =>
+    shape.reduce((odd, [ax, ay], i) => {
+      const [bx, by] = shape[(i + 1) % shape.length];
+      return ay > py !== by > py && px < ax + ((py - ay) / (by - ay)) * (bx - ax) ? !odd : odd;
+    }, false);
+
+  it.each([
+    ['la Foudre en chaîne', SPECIALS.find((s) => s.id === 'chain')!.icon],
+    ['la Célérité', ICONS.bolt],
+  ])('%s garde le reflet du haut à l’intérieur de l’éclair, sans toucher le contour', (_, icon) => {
+    const bolt = corners(icon.match(/<path d="([^"]+Z)" fill="#ffe94d"/)![1]);
+    const shine = icon.match(/<path d="M([\d.]+) ([\d.]+)L([\d.]+) ([\d.]+)[^"]*" fill="none" stroke="#fff[0-9a-f]+" stroke-width="([\d.]+)"/)!;
+    const [x1, y1, x2, y2, width] = shine.slice(1).map(Number);
+    // Demi-largeur du contour (2,5, hérité du groupe) et du reflet.
+    const margin = (2.5 + width) / 2;
+    for (const point of [[x1, y1], [(x1 + x2) / 2, (y1 + y2) / 2], [x2, y2]] as Point[]) {
+      expect(inside(point, bolt), `${point} dans l’éclair`).toBe(true);
+      const nearest = Math.min(...bolt.map((a, i) => distanceToSegment(point, a, bolt[(i + 1) % bolt.length])));
+      expect(nearest, `${point} : distance au contour`).toBeGreaterThanOrEqual(margin);
+    }
+  });
+});
+
 describe('Catalogue des icônes (src/icons.ts)', () => {
   it('a les 29 icônes prévues, toutes dans le cadre commun', () => {
     const names = Object.keys(ICONS);

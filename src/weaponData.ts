@@ -26,7 +26,7 @@ export interface WeaponDef {
   desc: string;
   /** Prix de déblocage dans le menu (0 = disponible dès le départ). */
   cost: number;
-  /** Arme exclusive aux coffres : absente de la boutique, invisible au menu tant qu'elle n'est pas trouvée. */
+  /** Arme exclusive aux coffres : jamais à vendre ; visible au menu, mais pas choisissable tant qu'elle n'est pas trouvée. */
   chest?: boolean;
   /** L'arme tire des projectiles (balles, lances) : les apparences « projectile » et « traînée » ne la concernent que dans ce cas. */
   projectiles?: boolean;
@@ -142,7 +142,7 @@ export const WEAPONS: WeaponDef[] = [
       lv('+94 % de dégâts et lance plus vite', 6, 0.88, 3, 2, 1.6),
     ],
   },
-  // Arme secrète des coffres : elle ne tire pas, elle sème des pièges (il faut bouger pour les placer).
+  // Arme exclusive des coffres : elle ne tire pas, elle sème des pièges (il faut bouger pour les placer).
   // La plus forte contre les foules, parce qu’elle expose le plus le héros (voir `tests/systems.test.ts` pour les valeurs).
   {
     id: 'mines',

@@ -16,14 +16,11 @@ export interface ChestPrices {
 
 export const CHEST_PRICES: ChestPrices = { single: CHEST_PRICE, bundle: CHEST_BUNDLE.price };
 
-/** Chance totale de pouvoir spécial exclusif : la somme des chances fixes de chaque pouvoir de coffre (0,5 % chacun). */
-const SPECIAL_ODDS = SPECIALS.reduce((sum, s) => sum + (s.chest ? (s.chestChance ?? 0) : 0), 0);
-
 /**
  * Répartition du contenu : ~1 % d'arme exclusive, puis amulette, apparence, héros exclusif (5 % en tout), pouvoir
- * spécial exclusif (~1 % en tout, tranches fixes par pouvoir) ou pièces. Les tranches se lisent dans cet ordre.
+ * spécial exclusif (1 % en tout) ou pièces. Les tranches se lisent dans cet ordre.
  */
-export const CHEST_ODDS = { weapon: 0.01, amulet: 0.38, cosmetic: 0.32, character: 0.05, special: SPECIAL_ODDS };
+export const CHEST_ODDS = { weapon: 0.01, amulet: 0.38, cosmetic: 0.32, character: 0.05, special: 0.01 };
 /** Pièces : tranches de montants (de 200 à 10 000), les petites étant les plus fréquentes. */
 export const COIN_TIERS = [
   { weight: 50, min: 200, max: 400 },
@@ -120,18 +117,8 @@ export function rollChest(save: SaveData, rng: Rng): ChestReward {
     const characters = missingChestCharacters(save);
     if (characters.length > 0) return { type: 'character', id: pick(characters, rng) };
   } else if (roll < CHEST_ODDS.weapon + CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character + CHEST_ODDS.special) {
-    // Une tranche fixe par pouvoir exclusif (0,5 % chacun) : un pouvoir déjà obtenu ne ressort pas, sa tranche donne des pièces
-    // (l'autre pouvoir ne voit pas sa chance doubler).
-    let slice = roll - (CHEST_ODDS.weapon + CHEST_ODDS.amulet + CHEST_ODDS.cosmetic + CHEST_ODDS.character);
-    for (const s of SPECIALS) {
-      if (!s.chest) continue;
-      const chance = s.chestChance ?? 0;
-      if (slice < chance) {
-        if (!save.specials.includes(s.id)) return { type: 'special', id: s.id };
-        break;
-      }
-      slice -= chance;
-    }
+    const specials = missingChestSpecials(save);
+    if (specials.length > 0) return { type: 'special', id: pick(specials, rng) };
   }
   return { type: 'coins', amount: rollCoins(rng) };
 }
@@ -182,7 +169,7 @@ export function chestOddsTable(): OddsRow[] {
   const coins = 1 - CHEST_ODDS.weapon - CHEST_ODDS.amulet - CHEST_ODDS.cosmetic - CHEST_ODDS.character - CHEST_ODDS.special;
   const weight = COIN_TIERS.reduce((sum, t) => sum + t.weight, 0);
   return [
-    // Pas de nom : le joueur découvre l'arme, le pouvoir et le héros en ouvrant le coffre.
+    // Des chances par type, sans nom : les objets exclusifs se voient au menu (armes, pouvoirs) et dans la collection (héros).
     { label: 'Arme exclusive', chance: CHEST_ODDS.weapon },
     { label: 'Pouvoir spécial exclusif', chance: CHEST_ODDS.special },
     { label: 'Héros exclusif', chance: CHEST_ODDS.character },
@@ -235,7 +222,7 @@ export function rewardView(reward: ChestReward): {
   switch (reward.type) {
     case 'weapon': {
       const w = weaponDef(reward.id);
-      return { icon: w?.icon ?? '{gift}', title: w?.name ?? reward.id, subtitle: 'Arme exclusive aux coffres', label: 'Nouvelle arme secrète !', tier: 'mythic' };
+      return { icon: w?.icon ?? '{gift}', title: w?.name ?? reward.id, subtitle: 'Arme exclusive aux coffres', label: 'Nouvelle arme exclusive !', tier: 'mythic' };
     }
     case 'special': {
       const s = specialDef(reward.id);

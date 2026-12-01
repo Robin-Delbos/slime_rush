@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REVEAL_TIMING, RevealFlow } from '../src/reveal';
+import uiSource from '../src/ui.ts?raw';
 
 /** Joue un coffre jusqu'à ce que sa carte soit prête (ou, pour un coffre unique, jusqu'à la fin). */
 const playChest = (flow: RevealFlow) => {
@@ -9,6 +10,25 @@ const playChest = (flow: RevealFlow) => {
 };
 
 describe('Ouverture des coffres en plein écran : déroulé', () => {
+  it('ne laisse démarrer le tremblement que si ce coffre n’a pas été ouvert entre-temps', () => {
+    const flow = new RevealFlow(3);
+    expect(flow.stillShaking(0)).toBe(true);
+    // Ouvert au toucher pendant l'impact : la minuterie du tremblement, en retard, ne doit plus rien faire.
+    flow.openNow();
+    expect(flow.stillShaking(0)).toBe(false);
+    flow.showCard();
+    flow.makeReady();
+    expect(flow.stillShaking(0)).toBe(false);
+    // Coffre suivant : seul lui peut trembler.
+    flow.advance();
+    expect(flow.stillShaking(0)).toBe(false);
+    expect(flow.stillShaking(1)).toBe(true);
+  });
+
+  it('est utilisé par l’interface pour le tremblement qui suit l’impact', () => {
+    expect(uiSource).toContain('stillShaking(');
+  });
+
   it('commence par la tension du premier coffre', () => {
     const flow = new RevealFlow(3);
     expect(flow.phase).toBe('tension');

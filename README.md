@@ -58,7 +58,7 @@ Les armes attaquent toutes seules. Aux montées de niveau, on choisit une carte 
 
 **Attaque spéciale** : la jauge en bas à droite (à l'icône et à la couleur du pouvoir choisi) se remplit en tuant des ennemis (de 40 à 100 slimes selon le pouvoir ; moins avec de gros ennemis). Quand elle brille, un appui bref sur le terrain déclenche le pouvoir **à l'endroit touché** (la Régénération n'a pas de visée : elle part de n'importe où). Les ennemis tués par un pouvoir ne rechargent pas la jauge.
 
-**Pouvoirs spéciaux** : on choisit son pouvoir sur l'écran d'accueil, comme son arme (carte de gauche à droite). **Toucher une arme ou un pouvoir payant ne l'achète pas** : il se met à l'essai (cadre blanc, description et prix), et seul le bouton « Acheter » dans la zone de description l'achète (grisé sans assez d'or). Le choix reste un élément possédé : on ne peut pas lancer une partie avec un élément non acheté. L'aperçu n'est pas sauvegardé. Les dégâts sont des multiples d'un tir du héros.
+**Pouvoirs spéciaux** : on choisit son pouvoir sur l'écran d'accueil, comme son arme (carte de gauche à droite). **Toucher une arme ou un pouvoir payant ne l'achète pas** : il se met à l'essai (cadre blanc, description et prix), et seul le bouton « Acheter » dans la zone de description l'achète (grisé sans assez d'or). Le choix reste un élément possédé : on ne peut pas lancer une partie avec un élément non acheté. L'aperçu n'est pas sauvegardé. **L'arme et les pouvoirs des coffres** sont montrés eux aussi dès le départ, comme les héros des coffres (« Coffres ») : on les touche pour lire leur description (« à trouver dans les coffres »), sans bouton « Acheter » (`src/loadout.ts`). Les dégâts sont des multiples d'un tir du héros.
 
 | Pouvoir | Prix | Jauge | Effet |
 |---|---|---|---|
@@ -66,10 +66,10 @@ Les armes attaquent toutes seules. Aux montées de niveau, on choisit une carte 
 | Foudre en chaîne | 1 800 | 60 | Frappe l'ennemi le plus proche du point (6 au plus), puis saute d'ennemi en ennemi (30 au plus, sauts de 6), 8× dégâts chacun, jamais deux fois le même. |
 | Gel | 3 200 | 100 | Zone de rayon 6 : les ennemis sont gelés 4 s (immobiles et inoffensifs, d’un bleu glace uni avec un disque de givre au sol) et prennent 2× dégâts ; un boss n'est que ralenti de moitié. |
 | Régénération | 4 500 | 60 | Rend 35 % des PV max au héros, sans visée. Ne blesse personne. |
-| Ruée | coffres, 0,5 % | 40 | Le héros fonce vers le point touché (3 à 12 unités en 0,3 s, couloir de 2 de large), **invulnérable** pendant la ruée (et 0,15 s après), et blesse (5× dégâts) ce qu'il traverse. |
-| Rayon dévastateur | coffres, 0,5 % | 50 | Faisceau de 14 de long et 2 de large vers le point touché, 40× dégâts (le tueur de boss). |
+| Ruée | coffres | 40 | Le héros fonce vers le point touché (3 à 12 unités en 0,3 s, couloir de 2 de large), **invulnérable** pendant la ruée (et 0,15 s après), et blesse (5× dégâts) ce qu'il traverse. |
+| Rayon dévastateur | coffres | 50 | Faisceau de 14 de long et 2 de large vers le point touché, 40× dégâts (le tueur de boss). |
 
-Les valeurs sont dans `src/specials.ts` (effets), `src/specialData.ts` (prix, jauge, couleur) et le bilan de fin de partie rappelle l'arme et le pouvoir joués.
+Les valeurs sont dans `src/specials.ts` (effets), `src/specialData.ts` (prix, jauge, couleur) et le bilan de fin de partie rappelle l'arme et le pouvoir joués. L'écran de fin affiche aussi la version du jeu, en petit tout en bas (dans le coin à droite sur un écran bas).
 
 **Pause** : le menu de pause permet de reprendre ou de quitter la partie, et de couper la **musique** seule ou **tout le son** (réglages conservés). Quand tout le son est coupé, le bouton de la musique est grisé (comme au menu) : on ne peut la remettre qu'avec le son. L'écran de pause floute aussi le niveau et les PV. Quitter affiche le bilan et verse l'or gagné. La partie se met aussi en pause toute seule quand on change d'onglet ou qu'on verrouille le téléphone.
 
@@ -134,8 +134,8 @@ Dans la **🎁 Boutique** (onglet *Coffres*), on peut ouvrir un coffre pour **10
 
 | Contenu | Chance | Détail |
 |---|---|---|
-| Arme exclusive aux coffres | ~1 % | Introuvable en boutique ; elle est un peu plus forte que les autres armes. Elle sème des mines **en marchant** (rester sur place n'en pose pas). Apparaît au menu une fois trouvée. |
-| Pouvoir spécial exclusif aux coffres | ~1 % | **Ruée** (0,5 %) ou **Rayon dévastateur** (0,5 %) : une tranche fixe chacun. Un pouvoir déjà trouvé ne ressort jamais (sa tranche donne des pièces). Ils ne s'achètent pas ; invisibles au menu tant qu'ils ne sont pas trouvés. |
+| Arme exclusive aux coffres | ~1 % | Introuvable en boutique ; elle est un peu plus forte que les autres armes. Elle sème des mines **en marchant** (rester sur place n'en pose pas). Montrée au menu dès le départ (« Coffres »), choisissable une fois trouvée. |
+| Pouvoir spécial exclusif aux coffres | ~1 % | **Ruée** ou **Rayon dévastateur**, tirés au hasard parmi ceux qu'on n'a pas encore (jamais deux fois le même) : le dernier manquant a donc 1 % à lui seul. Une fois les deux trouvés, ce tirage donne des pièces. Ils ne s'achètent pas ; montrés au menu dès le départ (« Coffres »), choisissables une fois trouvés. |
 | Amulette | ~38 % | Effet pour **une seule partie** : elle est consommée au lancement, puis **déséquipée** même s'il en reste (il faut la rééquiper pour la partie suivante). Chaque exemplaire en plus la renforce (jusqu'à 3 utilisés d'un coup). |
 | Apparence | ~32 % | Couleur des projectiles, traînée derrière eux, poussière sous les pas. Jamais deux fois la même. |
 | Héros exclusif aux coffres | 5 % | **Pirate** ou **Lis**, tirés au hasard parmi ceux qu'on n'a pas encore (jamais deux fois le même) ; ils ne s'achètent pas. Une fois les deux trouvés, ce tirage donne des pièces. |
@@ -143,7 +143,7 @@ Dans la **🎁 Boutique** (onglet *Coffres*), on peut ouvrir un coffre pour **10
 
 Pendant l'ouverture en plein écran, la **musique des coffres** (Sol majeur, entraînante : basse « oom-pah », accords à contretemps, charleston) remplace celle du menu, puis le menu la retrouve à la fermeture.
 
-**Probabilités** : dans l'onglet *Coffres* de la boutique, une petite icône « i » (à côté du texte d'accroche) affiche le tableau « Probabilités du contenu » (les stores l'exigent pour un contenu aléatoire). Le tableau ne nomme ni l'arme, ni les pouvoirs, ni les héros exclusifs : on les découvre dans le coffre. Le tableau est calculé à partir des mêmes constantes que le tirage (`CHEST_ODDS`, `COIN_TIERS`) : ce qui est annoncé est toujours ce qui se passe, et un test le vérifie sur des dizaines de milliers de tirages.
+**Probabilités** : dans l'onglet *Coffres* de la boutique, une petite icône « i » (à côté du texte d'accroche) affiche le tableau « Probabilités du contenu » (les stores l'exigent pour un contenu aléatoire). Le tableau donne des chances par type, sans nom : les objets exclusifs se voient au menu (armes, pouvoirs) et dans la collection (héros). Le tableau est calculé à partir des mêmes constantes que le tirage (`CHEST_ODDS`, `COIN_TIERS`) : ce qui est annoncé est toujours ce qui se passe, et un test le vérifie sur des dizaines de milliers de tirages.
 
 **Raretés** : la rareté de la carte décide seule du son, du flash et des confettis (deux contenus de même rareté ont les mêmes). *Commune* : pièces de moins de 1 000. *Rare* : amulettes, apparences, pièces de 1 000 à moins de 3 000. *Légendaire* : héros exclusifs, pièces de 3 000 et plus (jackpot). *Mythique* : l'arme exclusive et les pouvoirs spéciaux exclusifs, les plus rares (~1 % chacun), avec sa fanfare, ses couleurs irisées et le plus de confettis.
 
@@ -205,7 +205,7 @@ Pour profiler un vrai téléphone Android depuis le PC : activer le débogage US
 | `npm run test:e2e` | Compile le jeu puis le joue dans Chrome sans fenêtre, en format PC et mobile | ~2 min |
 | `npm run test:e2e:mobile` | Joue au doigt sur quatre tailles de téléphone, à la verticale puis à l'horizontale, et fait pivoter l'appareil en pleine partie | ~1 min |
 | `npm run test:e2e:texts` | Sur de petits écrans (320, 360 px, paysage) : aucun texte ne dépasse de son cadre ni de l'écran (armes, héros, amulettes, niveaux, coffres, pause, fin de partie), même avec de très grands nombres ; le cœur de la barre de vie ne recouvre pas les PV ; les cases d'armes et les quatre difficultés sont alignées | ~3 min |
-| `npm run test:e2e:fit` | Six téléphones à l'horizontale (de 320 à 412 px de haut, du plus petit au plus grand) : le menu principal (trois puis quatre armes, lien d'installation affiché), l'onglet Coffres de la boutique, l'onglet Héros de la collection (avec un héros à acheter regardé), la pause, le choix de niveau et la fin de partie tiennent dans l'écran **sans barre de défilement** | ~1 min |
+| `npm run test:e2e:fit` | Six téléphones à l'horizontale (de 320 à 412 px de haut, du plus petit au plus grand) : le menu principal (armes et pouvoirs à l'essai, ceux des coffres compris, lien d'installation affiché), l'onglet Coffres de la boutique, l'onglet Héros de la collection (avec un héros à acheter regardé), la pause, le choix de niveau et la fin de partie tiennent dans l'écran **sans barre de défilement** | ~1 min |
 | `npm run test:e2e:decor` | Décor du sol : mesure les appels de dessin et les triangles (PC et téléphone émulé) et vérifie qu'ils restent dans le budget (au plus +12 appels et +30 000 triangles par rapport à l'ancien décor, mesuré à 59 / 68 000) ; captures du menu et de la partie (`--label=avant` pour une référence) ; une carte différente à chaque partie, `?seed=`, aucune fuite de géométries ni de textures, remplacement de la carte en moins de 400 ms processeur ×4 | ~1 min |
 | `npm run test:e2e:platforms` | Émule deux iPhone (dont un ancien, sans `AudioContext`) et deux Android : icônes dessinées identiques (pièce jaune, aucun emoji laissé au système, aucun jeton écrit à l'écran), musique qui démarre au premier geste, partie au doigt, boss, coffre. Aussi l'installation (manifeste, icônes servies, service worker actif, lien « Installer l'application » : Android avec une fausse proposition de Chrome, iPhone avec son explication) et le plein écran et l'horizontal : Android verrouille l'horizontal en plein écran et le libère en sortant, iPhone affiche l'invitation à tourner et met la partie en pause (les API sont remplacées par des témoins, Chrome sans fenêtre ne passe pas vraiment en plein écran). Chrome fait tourner le tout : ce n'est pas un essai sur un vrai iPhone | ~1 min |
 | `npm run test:all` | Types + tests unitaires + test de bout en bout | ~2 min |
@@ -253,6 +253,7 @@ Réglage à faire une seule fois sur GitHub : *Settings → Pages → Source : G
 | `src/pickups.ts` | Gemmes d'XP et pièces |
 | `src/upgrades.ts` | Cartes de montée de niveau : bonus passifs et niveaux d'armes |
 | `src/meta.ts` | Sauvegarde, boutique, armes à débloquer, apparences, difficultés |
+| `src/loadout.ts` | Cartes des armes et des pouvoirs du menu (choix, aperçu, prix ou « Coffres »), sans affichage |
 | `src/chests.ts` | Contenu des coffres : prix, probabilités (et tableau affiché au joueur), tirage et rangement dans la sauvegarde |
 | `src/credits.ts` | Ressources tierces et leurs licences, affichées à l'écran « Crédits et licences » |
 | `src/amulets.ts` | Amulettes (effet pour une partie) |

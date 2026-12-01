@@ -206,13 +206,15 @@ async function scenario(page, url, viewport) {
   await checkPerfCounter(page, 'PC', false);
   check((await page.game()).hasModel, 'le héros a un modèle 3D');
   check((await page.eval(`document.querySelectorAll('.char-card').length`)) === 8, 'huit héros sont proposés');
-  check((await page.eval(`document.querySelectorAll('#weapons .weapon-card').length`)) === 3, 'trois armes de départ sont proposées');
-  // Pouvoirs spéciaux : quatre à l'achat (Explosion offerte), les deux de coffre restent secrets.
-  check((await page.eval(`document.querySelectorAll('#specials .special-card').length`)) === 4, 'quatre pouvoirs spéciaux sont proposés (les deux pouvoirs de coffre sont secrets)');
+  check((await page.eval(`document.querySelectorAll('#weapons .weapon-card').length`)) === 4, 'quatre armes sont montrées, celle des coffres comprise');
+  // Pouvoirs spéciaux : quatre à l'achat (Explosion offerte) et les deux des coffres.
+  check((await page.eval(`document.querySelectorAll('#specials .special-card').length`)) === 6, 'six pouvoirs spéciaux sont montrés, les deux des coffres compris');
+  check(await page.eval(`['.weapon-card[data-id="mines"]', '.special-card[data-id="dash"]', '.special-card[data-id="beam"]'].every((s) => { const c = document.querySelector(s); return !!c && c.classList.contains('locked') && c.querySelector('.char-status').textContent.includes('Coffres') && !!c.querySelector('.char-status svg'); })`), 'les armes et pouvoirs des coffres sont verrouillés et marqués « Coffres », avec une icône dessinée');
   check((await page.game()).special === 'blast' && JSON.stringify((await page.game()).specials) === '["blast"]', 'l’Explosion est le pouvoir choisi et le seul débloqué au départ');
-  await checkWeaponAlignment(page, 'menu à trois armes');
-  await checkLoadoutTitles(page, 'menu à trois armes');
-  await checkHeroStage(page, 'menu à trois armes');
+  await checkWeaponAlignment(page, 'menu de départ');
+  await checkLoadoutTitles(page, 'menu de départ');
+  await shot('1a-menu-depart');
+  await checkHeroStage(page, 'menu de départ');
   check((await page.eval(`document.querySelectorAll('.diff-btn').length`)) === 4, 'quatre difficultés sont proposées');
   check(await page.eval(`!!document.querySelector('.weapon-card[data-id="rifle"] .weapon-icon svg')`), 'la carabine a une icône dessinée');
   check(await page.eval(`!!document.querySelector('#overlay-start .logo svg')`), 'le menu affiche le logo');
@@ -269,9 +271,25 @@ async function scenario(page, url, viewport) {
   await page.click('.weapon-card[data-id="aura"]');
   check((await page.game()).weapon === 'rifle', 'sans or, une arme payante reste verrouillée');
   check((await page.eval(`document.querySelector('.weapon-card[data-id="aura"]').classList.contains('previewing')`)) && (await page.eval(`document.querySelector('#btn-buy-weapon').disabled`)), 'sans or, toucher une arme payante la montre à l’essai avec un bouton « Acheter » grisé');
+  // Arme et pouvoir des coffres : ils se regardent comme les héros des coffres, sans rien à acheter ni à choisir.
+  await page.click('.weapon-card[data-id="mines"]');
+  await page.click('.special-card[data-id="beam"]');
+  const chestPreview = await page.eval(`['.weapon-card[data-id="mines"]', '.special-card[data-id="beam"]'].map((s) => { const c = document.querySelector(s); return c.classList.contains('previewing') && c.querySelector('.char-status').textContent === 'Aperçu'; })`);
+  check(chestPreview.every(Boolean), 'toucher une arme ou un pouvoir des coffres le met en aperçu');
+  check((await page.text('#weapon-desc')).includes('Sème des mines en marchant (à trouver dans les coffres)') && (await page.text('#special-desc')).includes('Un faisceau qui transperce tout (à trouver dans les coffres)'), 'l’aperçu donne la description et dit de chercher dans les coffres');
+  check(!(await page.visible('#btn-buy-weapon')) && !(await page.visible('#btn-buy-special')), 'un objet des coffres n’a pas de bouton « Acheter »');
+  const untouched = await page.game();
+  check(untouched.weapon === 'rifle' && untouched.special === 'blast' && untouched.gold === 0 && !untouched.savedWeapons.includes('mines') && JSON.stringify(untouched.specials) === '["blast"]', 'un aperçu ne choisit, ne débite et ne débloque rien');
+  await sleep(600);
+  await shot('1b-apercus-coffres');
+  // Toucher le choix possédé ramène à sa description.
+  await page.click('.weapon-card[data-id="rifle"]');
+  await page.click('.special-card[data-id="blast"]');
+  check(!(await page.eval(`!!document.querySelector('#overlay-start .previewing')`)) && !(await page.text('#weapon-desc')).includes('coffres'), 'toucher un objet possédé efface l’aperçu');
+  await page.click('.weapon-card[data-id="aura"]');
   await sleep(600);
   await shot('1-menu');
-  await checkHeroStage(page, 'menu à trois armes');
+  await checkHeroStage(page, 'menu de départ avec un aperçu');
   await checkNoTextShadow(page, 'menu', '#overlay-start');
   await checkShopBadge(page, 'menu');
 
@@ -491,6 +509,7 @@ async function scenario(page, url, viewport) {
   check(recap.includes('Facile') && /\d+ boss/.test(recap), 'le bilan indique la difficulté jouée et les boss tués');  check(!(await page.eval(`!!document.querySelector('#gameover-stats .stat-amulet')`)), 'sans amulette, le bilan n’a pas de ligne d’amulette');
   await shot('6-fin');
   await checkNoTextShadow(page, 'bilan de fin de partie', '#overlay-gameover');
+  await checkEndVersion(page, 'fin de partie');
 
   // --- Quitter une partie depuis la pause ---
   await page.click('#btn-restart');
@@ -774,6 +793,8 @@ async function orientationScenario(page, url, device) {
     '#btn-save',
     '.weapon-card[data-id="rifle"]',
     '.weapon-card[data-id="spear"]',
+    '.weapon-card[data-id="mines"]',
+    '.special-card[data-id="beam"]',
     '.diff-btn[data-id="easy"]',
     '.diff-btn[data-id="extreme"]',
     '#btn-shop',
@@ -797,7 +818,7 @@ async function orientationScenario(page, url, device) {
   await shot('3-sauvegarde');
   await page.tapElement('#btn-save-back');
 
-  // --- Coffres : arme secrète, amulettes, apparence ; puis collection ---
+  // --- Coffres : arme exclusive, amulettes, apparence ; puis collection ---
   await page.eval('window.__game.addGold(6000)');
   check(await page.reachable('#btn-shop') === 'ok' && await page.reachable('#btn-collection') === 'ok', 'les boutons Boutique et Collection sont atteignables au menu');
   check(await page.eval(`document.querySelector('#btn-shop').classList.contains('ready')`), 'le bouton Boutique s’anime quand on a de quoi ouvrir un coffre');
@@ -827,7 +848,8 @@ async function orientationScenario(page, url, device) {
     page.eval(`${JSON.stringify(selectors)}.every((sel) => { const el = document.querySelector(sel); if (!el) return false; const r = el.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.left >= -1 && r.right <= innerWidth + 1 && r.top >= -1 && r.bottom <= innerHeight + 1 && (top === el || el.contains(top)); })`);
   const actionsShown = `!document.querySelector('#reveal-actions').classList.contains('hidden')`;
   const screenSize = await page.eval('({ w: innerWidth, h: innerHeight })');
-  // Dés truqués : 0,001 est le tirage de l'arme secrète.
+  check((await page.text('#panel-chests .hint')).includes('une arme ou un pouvoir spécial exclusif'), 'la phrase de l’onglet Coffres annonce une arme ou un pouvoir spécial exclusif');
+  // Dés truqués : 0,001 est le tirage de l'arme exclusive.
   await page.eval('window.__game.chestRandom([0.001, 0.5])');
   await page.tapElement('#btn-chest-1');
   await page.waitFor('l’ouverture en plein écran', openWhole, 3000);
@@ -841,7 +863,7 @@ async function orientationScenario(page, url, device) {
   await sleep(350);
   await shot('2a2-carte-plein-ecran');
   const card = await page.text('#overlay-reveal .reveal-card');
-  check(card.includes('Mines') && card.includes('Nouvelle arme secrète'), 'la carte annonce l’arme secrète');
+  check(card.includes('Mines') && card.includes('Nouvelle arme exclusive'), 'la carte annonce l’arme exclusive');
   await fits(['#overlay-reveal .reveal-card'], 'la carte tient entièrement dans l’écran');
   await page.waitFor('les boutons de fin', actionsShown, 4000);
   check(await touchable(['#reveal-again', '#reveal-close']), 'plein écran : « Encore » et « Terminer » sont dans l’écran et touchables');
@@ -876,6 +898,42 @@ async function orientationScenario(page, url, device) {
   await shot('2c2-recapitulatif');
   await page.tapElement('#reveal-close');
   check(!(await page.eval(openWhole)), 'le plein écran se referme après le récapitulatif');
+  // Coffre ouvert au toucher pendant l'impact : l'écran ne doit pas rester à trembler (un coffre seul, puis un lot de trois).
+  const goldBefore = (await page.game()).gold;
+  // Dés truqués : des pièces seulement, pour ne rien changer à la collection vérifiée ensuite.
+  await page.eval('window.__game.addGold(3500); window.__game.chestRandom([0.95, 0.3, 0.5])');
+  // Attend la secousse de l'impact et touche aussitôt (dans la page : un aller-retour serait trop lent).
+  const tapAtImpact = () =>
+    page.eval(`new Promise((resolve, reject) => {
+      const overlay = document.querySelector('#overlay-reveal');
+      const end = performance.now() + 4000;
+      const tick = () => {
+        if (overlay.classList.contains('quake') && overlay.dataset.phase === 'tension') {
+          overlay.querySelector('#reveal-stage').click();
+          resolve(true);
+        } else if (performance.now() > end) reject(new Error('pas de secousse à l’impact'));
+        else requestAnimationFrame(tick);
+      };
+      tick();
+    })`);
+  const steady = `(() => { const o = document.querySelector('#overlay-reveal'); return !o.classList.contains('quake') && !o.classList.contains('rumbling') && getComputedStyle(o).animationName === 'none'; })()`;
+  await page.tapElement('#btn-chest-1');
+  await tapAtImpact();
+  await page.waitFor('les boutons de fin', actionsShown, 5000);
+  check(await page.eval(steady), 'coffre touché pendant l’impact : l’écran ne tremble plus');
+  await page.tapElement('#reveal-close');
+  await page.tapElement('#btn-chest-3');
+  for (let i = 1; i <= 3; i++) {
+    await tapAtImpact();
+    await page.waitFor(`la carte ${i} sur 3`, phase('card-ready'), 8000);
+    check(await page.eval(steady), `lot de trois, coffre ${i} touché pendant l’impact : l’écran ne tremble plus`);
+    await page.tap(Math.round(screenSize.w / 2), Math.round(screenSize.h * 0.35));
+  }
+  await page.waitFor('le récapitulatif', phase('end'), 5000);
+  check(await page.eval(steady), 'récapitulatif : l’écran ne tremble plus');
+  await page.tapElement('#reveal-close');
+  // La suite repart avec l'or d'avant ces coffres.
+  await page.eval(`window.__game.addGold(${goldBefore} - window.__game.state().gold); window.__game.chestRandom([0.2, 0])`);
   // Plus assez de pièces : les offres sont grisées.
   await page.eval('window.__game.addGold(-1400)');
   check((await page.eval(`document.querySelector('#btn-chest-1').disabled && document.querySelector('#btn-chest-3').disabled`)), 'sans assez de pièces, les offres sont grisées');
@@ -1097,14 +1155,15 @@ async function orientationScenario(page, url, device) {
   await page.eval('document.querySelector("#overlay-start").scrollTo(0, 0)');
   await shot('10-menu-pivote');
 
-  // --- L’arme secrète apparaît au menu et fonctionne en partie ---
-  check(await page.eval(`document.querySelectorAll('#weapons .weapon-card').length`) === 4, 'l’arme secrète trouvée apparaît au menu (4 armes)');
+  // --- L’arme exclusive trouvée se choisit au menu et fonctionne en partie ---
+  check(await page.eval(`(() => { const c = document.querySelector('.weapon-card[data-id="mines"]'); return document.querySelectorAll('#weapons .weapon-card').length === 4 && !c.classList.contains('locked') && !c.textContent.includes('Coffres'); })()`), 'l’arme exclusive trouvée n’est plus verrouillée au menu (4 armes)');
   await checkWeaponAlignment(page, 'menu à quatre armes (téléphone)');
   await checkReachable(page, 'menu à quatre armes : tout est atteignable au doigt', ['.weapon-card[data-id="mines"]', '.weapon-card[data-id="rifle"]', '#btn-start']);
   await page.eval('document.querySelector("#overlay-start").scrollTo(0, 0)');
   await shot('11-menu-4-armes');
   await page.tapElement('.weapon-card[data-id="mines"]');
-  check((await page.game()).weapon === 'mines', 'l’arme secrète se choisit au doigt');
+  check((await page.game()).weapon === 'mines', 'l’arme exclusive se choisit au doigt');
+  check(!(await page.text('#weapon-desc')).includes('coffres'), 'une fois trouvée, sa description ne parle plus des coffres');
   await page.tapElement('#btn-start');
   await page.waitFor('la partie avec les Mines', 'window.__game.state().state === "playing"', 5000);
   await page.eval('window.__game.spawn(8, 5)');
@@ -1573,6 +1632,21 @@ async function fitScenario(page, url, size) {
   await checkWeaponAlignment(page, 'menu avec aperçus');
   await checkHeroStage(page, 'menu avec aperçus');
   await shot('1c-apercus');
+  // Objets des coffres à l'essai, avec les descriptions les plus longues (mention des coffres) : le menu tient toujours.
+  for (const special of ['beam', 'dash']) {
+    const label = `menu avec les Mines et ${special} à l’essai`;
+    await page.click('.weapon-card[data-id="mines"]');
+    await page.click(`.special-card[data-id="${special}"]`);
+    await sleep(300);
+    const chestPreview = await scrollOf(page, '#overlay-start');
+    check(!chestPreview.hasBar, report(label, chestPreview));
+    check((await page.text('#weapon-desc')).includes('à trouver dans les coffres') && (await page.text('#special-desc')).includes('à trouver dans les coffres'), `${label} : les deux descriptions disent de chercher dans les coffres`);
+    check(!(await page.visible('#btn-buy-weapon')) && !(await page.visible('#btn-buy-special')), `${label} : rien à acheter`);
+    await checkTexts(page, label);
+    await checkWeaponAlignment(page, label);
+    await checkHeroStage(page, label);
+    await shot(`1d-coffres-${special}`);
+  }
   await page.click('.weapon-card[data-id="rifle"]');
   await page.click('.special-card[data-id="blast"]');
 
@@ -1706,7 +1780,7 @@ async function fitScenario(page, url, size) {
   await page.click('#btn-save-back');
   await sleep(200);
 
-  // Cinq armes (l'arme secrète trouvée) : la rangée doit toujours tenir sur une ligne et dans l'écran.
+  // Tout débloqué : la rangée des armes doit toujours tenir sur une ligne et dans l'écran.
   await page.eval('window.__game.unlockAll()');
   await sleep(300);
   const five = await scrollOf(page, '#overlay-start');
@@ -1751,6 +1825,7 @@ async function fitScenario(page, url, size) {
   await sleep(1500);
   const gameOver = await scrollOf(page, '#overlay-gameover');
   check(!gameOver.hasBar, `fin de partie : tout tient sans défiler (contenu ${gameOver.content} px pour ${gameOver.visible} px visibles)`);
+  await checkEndVersion(page, `${size.name} : fin de partie`);
   // Le bilan le plus long : amulette utilisée (équipée plus haut), boss et difficulté en plus du reste.
   const recapRows = await page.eval(`(() => {
     const s = document.querySelector('#gameover-stats');
@@ -1834,7 +1909,7 @@ async function tridentScenario(page, url) {
 }
 
 /**
- * Pouvoirs spéciaux, de bout en bout sur PC : choix et achat au menu, pouvoirs de coffre secrets, icône et couleur de la jauge en
+ * Pouvoirs spéciaux, de bout en bout sur PC : choix et achat au menu, aperçu des pouvoirs des coffres, icône et couleur de la jauge en
  * partie, déclenchement de chaque pouvoir au point touché (sans erreur), et rappel de l'arme et du pouvoir dans le bilan.
  */
 async function specialsScenario(page, url, viewport) {
@@ -1848,8 +1923,28 @@ async function specialsScenario(page, url, viewport) {
   await sleep(500);
 
   // --- Choix et achat au menu ---
-  check((await page.eval(`document.querySelectorAll('#specials .special-card').length`)) === 4, 'menu : quatre pouvoirs (Explosion, Foudre, Gel, Régénération), les deux de coffre sont secrets');
-  check(await page.eval(`!document.querySelector('.special-card[data-id="dash"]') && !document.querySelector('.special-card[data-id="beam"]')`), 'menu : Ruée et Rayon dévastateur n’apparaissent pas tant qu’ils ne sont pas trouvés');
+  check((await page.eval(`document.querySelectorAll('#specials .special-card').length`)) === 6, 'menu : six pouvoirs, les deux des coffres compris');
+  check(await page.eval(`['dash', 'beam'].every((id) => { const c = document.querySelector('.special-card[data-id="' + id + '"]'); return c.classList.contains('locked') && c.textContent.includes('Coffres'); })`), 'menu : Ruée et Rayon dévastateur sont marqués « Coffres » tant qu’ils ne sont pas trouvés');
+  await page.click('.special-card[data-id="dash"]');
+  check((await page.text('.special-card[data-id="dash"]')).includes('Aperçu') && (await page.text('#special-desc')).includes('Fonce à travers les ennemis, intouchable (à trouver dans les coffres)') && !(await page.visible('#btn-buy-special')), 'menu : toucher la Ruée la montre en aperçu, avec sa description et sans bouton « Acheter »');
+  await page.click('.special-card[data-id="beam"]');
+  check((await page.eval(`document.querySelectorAll('#specials .previewing').length === 1 && document.querySelector('.special-card[data-id="beam"]').classList.contains('previewing')`)) && (await page.game()).special === 'blast' && JSON.stringify((await page.game()).specials) === '["blast"]', 'menu : un seul aperçu à la fois, sans rien choisir ni débloquer');
+  await shot('1a-apercu-coffre');
+  // « Jouer » pendant l'aperçu lance le pouvoir possédé, et l'aperçu ne survit pas à la partie.
+  await page.click('#btn-start');
+  await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
+  check((await page.game()).runSpecial === 'blast', 'jouer pendant l’aperçu d’un pouvoir des coffres lance le pouvoir choisi');
+  await page.click('#overlay-levelup:not(.hidden) .card');
+  await page.click('#btn-pause');
+  await page.click('#btn-quit');
+  await page.click('#btn-menu');
+  await page.waitFor('le menu', `window.__game.state().state === 'menu'`, 5000);
+  check(!(await page.eval(`!!document.querySelector('#overlay-start .previewing')`)), 'l’aperçu d’un pouvoir des coffres ne survit pas à une partie');
+  // La partie quittée a pu verser un peu d'or : la suite repart d'une sauvegarde vierge.
+  await page.eval('localStorage.clear()');
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  await sleep(500);
   check((await page.text('.special-card[data-id="chain"]')).includes('1800') && (await page.text('.special-card[data-id="freeze"]')).includes('3200') && (await page.text('.special-card[data-id="regen"]')).includes('4500'), 'menu : les prix des pouvoirs payants sont affichés');
   check(await page.eval(`document.querySelector('.special-card[data-id="blast"]').classList.contains('selected')`) && (await page.text('#special-desc')).includes('Explosion'), 'menu : l’Explosion est choisie, avec sa description');
   await checkWeaponAlignment(page, 'PC : menu avec pouvoirs');
@@ -1924,10 +2019,10 @@ async function specialsScenario(page, url, viewport) {
   check(after.charge < 1 && after.kills - before >= 30, `partie : la Foudre en chaîne se déclenche au point touché et frappe 30 ennemis (${after.kills - before} tués)`);
   await toMenu();
 
-  // --- Pouvoirs de coffre : trouvés, ils apparaissent, se choisissent, et la Ruée emporte le héros ---
+  // --- Pouvoirs de coffre : trouvés, ils se choisissent, et la Ruée emporte le héros ---
   await page.eval(`window.__game.giveSpecial('dash')`);
   await sleep(200);
-  check(await page.eval(`!!document.querySelector('.special-card[data-id="dash"]') && !document.querySelector('.special-card[data-id="beam"]')`), 'menu : la Ruée trouvée apparaît, pas encore le Rayon dévastateur');
+  check(await page.eval(`!document.querySelector('.special-card[data-id="dash"]').classList.contains('locked') && document.querySelector('.special-card[data-id="beam"]').textContent.includes('Coffres')`), 'menu : la Ruée trouvée est débloquée, le Rayon dévastateur reste à trouver');
   check((await page.game()).special === 'dash' && (await page.text('.special-card[data-id="dash"]')).includes('Choisi'), 'menu : le pouvoir de coffre se choisit sans rien payer');
   await page.click('#btn-start');
   await page.waitFor('la partie', `window.__game.state().state === 'playing'`, 5000);
@@ -2296,20 +2391,41 @@ async function checkShopBadge(page, label) {
     const button = document.querySelector('#btn-shop');
     const had = button.classList.contains('ready');
     button.classList.add('ready');
+    // Mesure au repos (sans la pulsation), puis calcul du bouton à son plus gros (7 % de plus, autour de son centre).
+    button.style.animation = 'none';
     const style = getComputedStyle(button, '::after');
+    const border = getComputedStyle(button);
     const box = button.getBoundingClientRect();
-    const right = box.right - parseFloat(style.right);
+    // Un badge en position absolue se place par rapport à l'intérieur de la bordure.
+    const right = box.right - parseFloat(border.borderRightWidth) - parseFloat(style.right);
     const left = right - parseFloat(style.width);
-    const top = box.top + parseFloat(style.top);
+    const top = box.top + parseFloat(border.borderTopWidth) + parseFloat(style.top);
     const bottom = top + parseFloat(style.height);
+    const name = button.querySelector('.side-label').getBoundingClientRect();
+    const hidesName = left < name.right - 0.5 && right > name.left + 0.5 && top < name.bottom - 0.5 && bottom > name.top + 0.5;
+    const cy = box.top + box.height / 2;
+    const peakTop = cy - (cy - top) * 1.07;
     const tiles = [...document.querySelectorAll('#difficulty .diff-btn')].map((d) => d.getBoundingClientRect());
-    const overlapping = tiles.filter((d) => left < d.right && right > d.left && top < d.bottom - 0.5 && bottom > d.top).length;
-    const gap = Math.round(top - Math.max(...tiles.map((d) => d.bottom)));
+    const gap = peakTop - Math.max(...tiles.map((d) => d.bottom));
     const size = Math.round(parseFloat(style.width));
+    button.style.animation = '';
     if (!had) button.classList.remove('ready');
-    return { overlapping, gap, size, inside: right <= innerWidth && left >= 0 && top >= 0 };
+    return { hidesName, gap: Math.round(gap * 10) / 10, size, inside: right <= innerWidth && left >= 0 && top >= 0 };
   })()`);
-  check(m.overlapping === 0 && m.inside, `${label} : le badge « ! » de la Boutique ne déborde sur aucune difficulté (écart ${m.gap} px, badge ${m.size} px)`);
+  check(!m.hidesName, `${label} : le badge « ! » ne recouvre pas le mot « Boutique » (badge ${m.size} px)`);
+  check(m.gap >= 2 && m.inside, `${label} : le badge « ! » reste sous les difficultés, même en pulsant (écart ${m.gap} px)`);
+}
+
+/** Écran de fin de partie : la version (celle du menu) est en petit, dans l'écran, sans recouvrir de texte ni de bouton. */
+async function checkEndVersion(page, label) {
+  const m = await page.eval(`(() => {
+    const version = document.querySelector('#gameover-version');
+    const r = version.getBoundingClientRect();
+    const others = [...document.querySelectorAll('#overlay-gameover > h2, #gameover-stats, #best-gameover, #btn-menu, #btn-restart')].map((e) => e.getBoundingClientRect());
+    const covered = others.filter((o) => r.top < o.bottom - 0.5 && r.bottom > o.top + 0.5 && r.left < o.right - 0.5 && r.right > o.left + 0.5).length;
+    return { text: version.textContent, menu: document.querySelector('#version').textContent, font: parseFloat(getComputedStyle(version).fontSize), inside: r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 0.5, covered };
+  })()`);
+  check(m.text === m.menu && m.font <= 13 && m.inside && m.covered === 0, `${label} : la version ${m.text} est affichée en petit tout en bas, sans rien recouvrir`);
 }
 
 /** Les colonnes sont nommées : « Armes » (gauche) et « Pouvoirs spéciaux » (droite), lisibles et dans leur zone. */
@@ -2387,6 +2503,16 @@ async function textScenario(page, url, size) {
   await page.send('Page.navigate', { url: `${url}?debug` });
   await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
   await dismissRotateInvitation(page, 'textes');
+
+  // --- Menu de départ : les objets des coffres (« Coffres », puis « Aperçu » et la mention dans la description) ---
+  await sleep(600);
+  await checkTexts(page, 'menu de départ');
+  await page.click('.weapon-card[data-id="mines"]');
+  await page.click('.special-card[data-id="beam"]');
+  await checkTexts(page, 'menu avec des objets des coffres en aperçu');
+  await checkWeaponAlignment(page, 'menu avec des objets des coffres en aperçu');
+  await shot('0-apercus-coffres');
+
   await page.eval('window.__game.addGold(987654); window.__game.unlockAll(); window.__game.giveAmulets(3)');
   await sleep(600);
   const BADGES = [['.legend-badge', '.char-name'], ['.legend-badge', '.char-status'], ['.legend-badge', '.weapon-icon']];
@@ -2463,10 +2589,11 @@ async function textScenario(page, url, size) {
   await page.click('#btn-quit');
   await sleep(1800);
   await checkTexts(page, 'fin de partie');
+  await checkEndVersion(page, 'fin de partie (textes)');
   await shot('7-fin');
   await page.click('#btn-menu');
 
-  // --- Coffres : arme secrète (long texte), puis trois coffres et leur récapitulatif ---
+  // --- Coffres : arme exclusive (long texte), puis trois coffres et leur récapitulatif ---
   await page.click('#btn-shop');
   await page.click('#tab-chests');
   await page.eval('window.__game.chestRandom([0.001, 0.5])');

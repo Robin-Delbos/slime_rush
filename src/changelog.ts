@@ -30,10 +30,22 @@ const f = (text: string): Change => ({ kind: 'fix', text });
 /** Du plus récent au plus ancien. */
 export const CHANGELOG: Release[] = [
   {
+    version: '0.11.0',
+    date: '2026-12-01',
+    changes: [
+      n('La version du jeu est aussi affichée en fin de partie.'),
+      c('Les armes et les pouvoirs des coffres apparaissent au menu : touchez-les pour lire ce qu’ils font.'),
+      c('Coffres : après avoir trouvé un des deux pouvoirs exclusifs, la chance d’obtenir l’autre passe de 0,5 % à 1 %.'),
+      c('Icônes de la Foudre en chaîne et de la Célérité retouchées.'),
+      f('Après l’ouverture d’un coffre, l’écran ne reste plus à trembler.'),
+      f('Le « ! » de la Boutique ne cache plus son nom.'),
+    ],
+  },
+  {
     version: '0.10.0',
     date: '2026-12-01',
     changes: [
-      n('Pouvoirs spéciaux au choix avant la partie : Foudre en chaîne, Gel et Régénération s’achètent comme les armes, à côté de l’Explosion. Deux pouvoirs secrets se cachent dans les coffres.'),
+      n('Pouvoirs spéciaux au choix avant la partie : Foudre en chaîne, Gel et Régénération s’achètent comme les armes, à côté de l’Explosion. Deux pouvoirs exclusifs se cachent dans les coffres.'),
       n('La carte change à chaque partie.'),
       n('Le bilan de fin de partie rappelle l’arme, le pouvoir, l’amulette, la difficulté et les boss vaincus.'),
       n('L’amulette de la partie reste visible pendant le jeu.'),
@@ -110,7 +122,7 @@ export const CHANGELOG: Release[] = [
     date: '2026-11-18',
     changes: [
       n('Deux héros se trouvent désormais seulement dans les coffres, et un coffre ne donne jamais deux fois le même.'),
-      n('Rareté mythique pour l’arme secrète des coffres, avec son et effets à part.'),
+      n('Rareté mythique pour l’arme exclusive des coffres, avec son et effets à part.'),
       n('Musique dédiée à l’ouverture des coffres.'),
       c('Les prix des héros sont réajustés.'),
       f('Sur mobile, les quatre difficultés sont bien alignées.'),
