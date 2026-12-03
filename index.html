@@ -41,6 +41,8 @@
           <button id="btn-pause" class="pill pill-btn" aria-label="Mettre en pause">{pause}</button>
         </div>
         <span id="legend" class="pill hidden">{crown} 60 s</span>
+        <!-- Défi réussi pendant la partie : petite pastille sous la rangée du HUD, jamais bloquante (voir src/challengesui.ts). -->
+        <div id="challenge-toast" role="status" aria-live="polite"></div>
         <div id="special-box">
           <span id="special-hint" class="pill hidden">Touchez la zone à frapper</span>
           <div id="special"><span id="special-icon">{burst}</span></div>
@@ -150,6 +152,10 @@
             <button id="btn-collection" class="side-btn">
               <span class="side-icon">{backpack}</span>
               <span class="side-label">Collection</span>
+            </button>
+            <button id="btn-challenges" class="side-btn">
+              <span class="side-icon">{trophy}</span>
+              <span class="side-label">Défis</span>
             </button>
           </div>
           <div class="menu-foot">
@@ -278,16 +284,40 @@
         <button id="btn-collection-back" class="btn btn-alt">Retour</button>
       </div>
 
+      <div id="overlay-challenges" class="overlay hidden" data-tab="daily">
+        <!-- Titre, et l'or du joueur à droite sur la même rangée. -->
+        <div class="challenges-head">
+          <h2>Défis</h2>
+          <span id="challenges-gold" class="pill">{coin} 0</span>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Familles de défis">
+          <button id="tab-ch-daily" class="tab selected" role="tab" data-tab="daily" aria-selected="true">Quotidiens</button>
+          <button id="tab-ch-weekly" class="tab" role="tab" data-tab="weekly" aria-selected="false">Hebdomadaires</button>
+          <button id="tab-ch-permanent" class="tab" role="tab" data-tab="permanent" aria-selected="false">Permanents</button>
+        </div>
+        <!-- Sous les onglets : il ne récupère que l'onglet affiché. Sa place reste réservée quand il ne sert pas. -->
+        <div class="challenges-claim">
+          <button id="btn-claim-all" class="btn btn-small invisible">Tout récupérer</button>
+        </div>
+        <p id="challenges-timer" class="challenges-timer"></p>
+        <div id="challenges-list"></div>
+        <p id="challenges-status" class="best" role="status"></p>
+        <button id="btn-challenges-back" class="btn btn-alt">Retour</button>
+      </div>
+
       <div id="overlay-reveal" class="hidden" data-phase="tension">
         <div class="reveal-rays"></div>
         <div id="reveal-fx"></div>
         <div id="reveal-flash"></div>
-        <div id="reveal-count"></div>
-        <div id="reveal-stage"></div>
-        <p id="reveal-hint"></p>
-        <div id="reveal-actions" class="hidden">
-          <button id="reveal-again" class="btn">{gift} Encore</button>
-          <button id="reveal-close" class="btn btn-alt">Terminer</button>
+        <!-- Ce qui tremble pendant l'ouverture : le contenu seulement, jamais le fond, qui doit toujours couvrir l'écran. -->
+        <div id="reveal-shake">
+          <div id="reveal-count"></div>
+          <div id="reveal-stage"></div>
+          <p id="reveal-hint"></p>
+          <div id="reveal-actions" class="hidden">
+            <button id="reveal-again" class="btn">{gift} Encore</button>
+            <button id="reveal-close" class="btn btn-alt">Terminer</button>
+          </div>
         </div>
       </div>
 
@@ -304,15 +334,38 @@
           <button id="btn-sound-pause" class="btn btn-small btn-toggle" aria-pressed="true">{sound} Son : oui</button>
           <button id="btn-music" class="btn btn-small btn-toggle" aria-pressed="true">{music} Musique : oui</button>
           <button id="btn-fullscreen-pause" class="btn btn-small btn-toggle hidden" aria-pressed="false">Plein écran : non</button>
+          <button id="btn-pause-challenges" class="btn btn-small">{trophy} Défis</button>
         </div>
         <button id="btn-quit" class="btn btn-alt">Quitter la partie</button>
         <p class="hint">En quittant, vous conservez l'or gagné pendant cette partie.</p>
       </div>
 
+      <!-- Défis du jour et de la semaine vus depuis la pause : en lecture seule (voir src/challengesui.ts). -->
+      <div id="overlay-pause-challenges" class="overlay hidden">
+        <h2>Défis</h2>
+        <div class="pc-columns">
+          <section class="pc-column" aria-label="Défis quotidiens">
+            <h3 class="pc-title">Quotidiens</h3>
+            <p id="pc-daily-timer" class="challenges-timer"></p>
+            <div id="pc-daily-list" class="pc-list"></div>
+          </section>
+          <section class="pc-column" aria-label="Défis hebdomadaires">
+            <h3 class="pc-title">Hebdomadaires</h3>
+            <p id="pc-weekly-timer" class="challenges-timer"></p>
+            <div id="pc-weekly-list" class="pc-list"></div>
+          </section>
+        </div>
+        <button id="btn-pause-challenges-back" class="btn btn-alt">Retour</button>
+      </div>
+
       <div id="overlay-gameover" class="overlay hidden">
         <h2>Partie terminée</h2>
         <p id="gameover-stats" class="stats"></p>
-        <p id="best-gameover" class="best"></p>
+        <!-- Meilleur temps et défis réussis : l'un sous l'autre, ou sur la même ligne à l'horizontale sur téléphone. -->
+        <div class="gameover-foot">
+          <p id="best-gameover" class="best"></p>
+          <p id="gameover-challenges" class="hint hidden"></p>
+        </div>
         <div class="menu-actions">
           <button id="btn-menu" class="btn btn-alt">Menu</button>
           <button id="btn-restart" class="btn">Rejouer</button>

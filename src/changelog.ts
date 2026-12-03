@@ -30,6 +30,18 @@ const f = (text: string): Change => ({ kind: 'fix', text });
 /** Du plus récent au plus ancien. */
 export const CHANGELOG: Release[] = [
   {
+    version: '0.12.0',
+    date: '2026-12-02',
+    changes: [
+      n('Nouvel écran Défis au menu : des défis du jour, de la semaine et permanents, qui poussent à essayer toutes les armes et tous les pouvoirs. Chacun a sa barre de progression et rapporte des pièces ou des coffres.'),
+      n('Les défis du jour et de la semaine ont un chronomètre : ils changent à minuit, heure française. Leurs récompenses sont à récupérer avant ce renouvellement.'),
+      n('Un défi réussi s’annonce par une petite notification en partie ; il se récupère ensuite dans l’écran des défis, et ses coffres s’ouvrent aussitôt.'),
+      n('Depuis la pause, le bouton Défis montre les défis du jour et de la semaine et leur avancement.'),
+      c('À l’horizontale sur téléphone, le contenu des boutons Boutique et Collection est recentré.'),
+      f('Pendant l’ouverture d’un coffre, la secousse ne laisse plus entrevoir l’écran derrière.'),
+    ],
+  },
+  {
     version: '0.11.0',
     date: '2026-12-01',
     changes: [

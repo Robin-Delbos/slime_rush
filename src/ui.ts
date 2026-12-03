@@ -2,6 +2,8 @@ import { CHARACTERS, DIFFICULTIES, SHOP_ITEMS, exportSave, hasLegend, importSave
 import { AMULETS, AMULET_MAX_LEVEL, amuletOf, type Amulet } from './amulets';
 import { countUp } from './anim';
 import { icon as drawIcon, splitIcons } from './icons';
+import { ChallengesUi } from './challengesui';
+import type { ChallengeView, ClaimResult, ClaimTab, RunReport } from './challenges';
 import { CHEST_BUNDLE, CHEST_ODDS_NOTE, chestOddsTable, formatChance, rewardView, type ChestPrices, type ChestReward, type ChestTier } from './chests';
 import { REVEAL_TIMING, RevealFlow } from './reveal';
 import { CATEGORIES, CATEGORY_HELP, CATEGORY_LABELS, CATEGORY_WEAPONS, COSMETICS, type CosmeticCategory } from './cosmetics';
@@ -123,6 +125,12 @@ export interface UiHandlers {
   onResume(): void;
   /** Abandon de la partie en cours depuis le menu de pause. */
   onQuit(): void;
+  /** Récupère un défi réussi (null : tout dans l'onglet). Renvoie ce qui a été versé et les coffres ouverts, ou null s'il n'y avait rien. */
+  onClaimChallenges(id: string | null, tab: ClaimTab): ClaimResult | null;
+  /** Heure de l'appareil (ms), remplaçable pour les tests. */
+  now(): number;
+  /** Mesures de la partie en cours (null hors partie), pour la vue des défis de la pause. */
+  liveReport(): RunReport | null;
 }
 
 export interface GameOverInfo {
@@ -142,6 +150,8 @@ export interface GameOverInfo {
   /** Arme et pouvoir spécial de la partie jouée (identifiants, retenus au lancement). */
   weapon: string;
   special: string;
+  /** Titres des défis que cette partie a fait réussir. */
+  challenges?: string[];
 }
 
 /** Toute l'interface HTML posée par-dessus le canvas 3D : HUD, menu, boutique, écrans de partie. */
@@ -170,6 +180,11 @@ export class Ui {
   private legendPill = el('legend');
   private legendShown = 0;
   private pause = el('overlay-pause');
+  private challengesUi!: ChallengesUi;
+  /** Les coffres du plein écran viennent d'un défi : offerts, on ne propose pas d'en racheter. */
+  private revealFree = false;
+  /** Facteur des minuteries du plein écran et de la notification (1, sauf accélération demandée par les tests en `?debug`). */
+  private timeScale = 1;
   private gameOver = el('overlay-gameover');
   private playButton = el<HTMLButtonElement>('btn-start');
   private saveScreen = el('overlay-save');
@@ -226,6 +241,15 @@ export class Ui {
     this.bindChestScreens();
     el('version').textContent = VERSION_LABEL;
     el('gameover-version').textContent = VERSION_LABEL;
+    this.challengesUi = new ChallengesUi({
+      save,
+      now: () => handlers.now(),
+      onNavigate: () => handlers.onNavigate(),
+      onClaim: (id, tab) => handlers.onClaimChallenges(id, tab),
+      showChests: (rewards) => this.startReveal(rewards, true),
+      liveReport: () => handlers.liveReport(),
+      onVisibility: () => this.updateCover(),
+    });
     // La zone d'aperçu change avec la taille de l'écran (rotation du téléphone) : on recadre le héros.
     window.addEventListener('resize', () => requestAnimationFrame(() => this.syncPreview()));
     // Si l'écran des héros défile (écran très court), la fenêtre d'aperçu bouge : le héros la suit.
@@ -476,6 +500,7 @@ export class Ui {
     el('btn-music').setAttribute('aria-pressed', String(musicOn));
     el('btn-sound-pause').textContent = `${save.muted ? '{mute}' : '{sound}'} Son : ${save.muted ? 'non' : 'oui'}`;
     el('btn-sound-pause').setAttribute('aria-pressed', String(!save.muted));
+    this.challengesUi.refresh();
 
     const characters = el('characters');
     characters.replaceChildren();
@@ -536,6 +561,8 @@ export class Ui {
         const badge = make('span', 'legend-badge', '{trophy}');
         const difficulty = DIFFICULTIES.find((d) => d.id === save.difficulty)?.name ?? '';
         badge.title = `Niveau 100 atteint avec cette arme en difficulté ${difficulty}`;
+        // La tuile réserve la place du trophée à côté de son texte (menu à l'horizontale).
+        card.classList.add('crowned');
         card.append(badge);
       }
       card.addEventListener('click', () => {
@@ -736,7 +763,7 @@ private refreshChests(): void {
 
   /** Cache le menu principal tant qu'un écran (boutique, collection, sauvegarde) est ouvert par-dessus : rien ne transparaît. */
   private updateCover(): void {
-    const covered = [this.shop, this.saveScreen, this.credits, this.changelog, this.collection].some((screen) => !screen.classList.contains('hidden'));
+    const covered = [this.shop, this.saveScreen, this.credits, this.changelog, this.collection, this.challengesUi.screen].some((screen) => !screen.classList.contains('hidden'));
     this.start.classList.toggle('covered', covered);
     this.syncPreview();
   }
@@ -854,7 +881,13 @@ private clearChestTimers(): void {
   }
 
   private later(ms: number, action: () => void): void {
-    this.chestTimers.push(window.setTimeout(action, ms));
+    this.chestTimers.push(window.setTimeout(action, ms * this.timeScale));
+  }
+
+  /** Tests (`?debug`) : raccourcit les minuteries de l'ouverture des coffres et de la notification des défis (1 : rythme réel). */
+  setTimeScale(scale: number): void {
+    this.timeScale = scale;
+    this.challengesUi.timeScale = scale;
   }
 
   /** Confettis qui tombent sur tout l'écran (plus il y en a, plus le contenu est rare). */
@@ -898,7 +931,8 @@ private clearChestTimers(): void {
    * Lance l'ouverture plein écran des coffres tirés : pour chacun, tension, éclat, grande carte du contenu ;
    * puis, après plusieurs coffres, un récapitulatif, et l'envie d'en ouvrir d'autres.
    */
-  private startReveal(rewards: ChestReward[]): void {
+  private startReveal(rewards: ChestReward[], free = false): void {
+    this.revealFree = free;
     this.clearChestTimers();
     this.reveal.classList.remove('quake', 'rumbling');
     el('reveal-fx').replaceChildren();
@@ -1096,6 +1130,8 @@ private clearChestTimers(): void {
   /** Boutons de fin : en ouvrir d'autres (avec le prix), ou terminer. */
   private showRevealActions(): void {
     const again = el<HTMLButtonElement>('reveal-again');
+    // Coffres offerts par un défi : on ne propose pas d'en racheter à la suite.
+    again.classList.toggle('hidden', this.revealFree);
     const prices = this.handlers.chestPrices();
     const bundle = this.revealRewards.length === CHEST_BUNDLE.count;
     const price = bundle ? prices.bundle : prices.single;
@@ -1136,7 +1172,7 @@ private clearChestTimers(): void {
    * La collection n'en fait pas partie : elle montre le héros en 3D.
    */
   get sceneCovered(): boolean {
-    return [this.shop, this.saveScreen, this.credits, this.changelog, this.reveal].some((screen) => !screen.classList.contains('hidden'));
+    return [this.shop, this.saveScreen, this.credits, this.changelog, this.reveal, this.challengesUi.screen].some((screen) => !screen.classList.contains('hidden'));
   }
 
   showMenu(): void {
@@ -1144,6 +1180,8 @@ private clearChestTimers(): void {
     this.lowHp.classList.remove('active');
     this.refresh();
     for (const node of [this.hud, this.shop, this.saveScreen, this.credits, this.changelog, this.collection, this.levelUp, this.pause, this.gameOver]) node.classList.add('hidden');
+    this.challengesUi.hideAll();
+    this.challengesUi.clearToast();
     this.start.classList.remove('hidden');
     this.updateCover();
   }
@@ -1152,6 +1190,8 @@ private clearChestTimers(): void {
   showGame(amulet: { id: string; level: number } | null = null, specialId = ''): void {
     this.written.clear();
     for (const node of [this.start, this.shop, this.saveScreen, this.credits, this.changelog, this.collection, this.levelUp, this.pause, this.gameOver]) node.classList.add('hidden');
+    this.challengesUi.hideAll();
+    this.challengesUi.clearToast();
     this.hud.classList.remove('hidden');
     this.tryWeapon = null;
     this.trySpecial = null;
@@ -1177,6 +1217,12 @@ private clearChestTimers(): void {
 
   setPaused(paused: boolean): void {
     this.pause.classList.toggle('hidden', !paused);
+    if (!paused) this.challengesUi.closePause();
+  }
+
+  /** Petite notification : un défi vient d'être réussi pendant la partie. */
+  showChallengeToast(view: ChallengeView): void {
+    this.challengesUi.toast(view);
   }
 
   /**
@@ -1332,6 +1378,8 @@ private clearChestTimers(): void {
   }
 
   showGameOver(info: GameOverInfo): void {
+    // La notification d'un défi ne reste pas derrière le bilan, qui dit lui-même ce qui a été réussi.
+    this.challengesUi.clearToast();
     this.written.clear();
     this.lowHp.classList.remove('active');
     const stats = el('gameover-stats');
@@ -1367,6 +1415,10 @@ private clearChestTimers(): void {
     el('best-gameover').textContent = info.isRecord
       ? 'Nouveau record !'
       : `Meilleur temps : ${formatTime(this.save.bestTime)}`;
+    const done = info.challenges ?? [];
+    const line = el('gameover-challenges');
+    line.classList.toggle('hidden', done.length === 0);
+    line.textContent = done.length === 1 ? `{trophy} Défi réussi : ${done[0]}` : `{trophy} ${done.length} défis réussis`;
     this.gameOver.classList.remove('hidden');
   }
 }

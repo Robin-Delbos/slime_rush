@@ -3,6 +3,20 @@ import { loadAssets } from './assets';
 import { Sfx } from './audio';
 import type { DevTools } from './dev';
 import { AMULETS, amuletOf } from './amulets';
+import {
+  applyReport,
+  claimAllChallenges,
+  claimChallenge,
+  completedHidden,
+  dailyViews,
+  hiddenViews,
+  liveCompleted,
+  makeReport,
+  permanentViews,
+  refreshPeriods,
+  weeklyViews,
+  type RunReport,
+} from './challenges';
 import { CHEST_PRICES, openChests, type ChestPrices } from './chests';
 import { cosmeticColor } from './cosmetics';
 import { Effects } from './effects';
@@ -89,6 +103,13 @@ export class Game {
   private dustTimer = 0;
   private bossPoint = new THREE.Vector3();
   private legendTimer = 0;
+  /** Heure de l'appareil pour les défis (remplaçable en mode `?debug`, pour les tests). */
+  private now = (): number => Date.now();
+  /** Défis déjà annoncés pendant la partie en cours, et délai avant la prochaine vérification. */
+  private challengeKnown = new Set<string>();
+  private challengeTimer = 0;
+  /** Mode `?debug` : mesures ajoutées à celles de la partie (pour provoquer une réussite de défi dans les tests). */
+  private liveBoost: Partial<RunReport> | null = null;
   private stepTimer = 0;
   /** Aperçu du héros en entier (collection) : il pivote doucement pour se montrer sous tous les angles. */
   private previewing = false;
@@ -242,6 +263,20 @@ export class Game {
         this.sfx.play('click');
         this.commit();
       },
+      onClaimChallenges: (id, tab) => {
+        this.sfx.unlock();
+        const got = id === null ? claimAllChallenges(this.save, this.chestRandom, tab) : claimChallenge(this.save, id, this.chestRandom);
+        if (!got || (got.coins === 0 && got.rewards.length === 0)) {
+          this.sfx.play('deny');
+          return null;
+        }
+        // Des coffres : la révélation joue ses propres sons ; des pièces seules : le bruit d'un achat.
+        if (got.rewards.length === 0) this.sfx.play('buy');
+        this.commit();
+        return got;
+      },
+      now: () => this.now(),
+      liveReport: () => this.currentReport(),
       onImportSave: (data) => {
         // Le réglage du son appartient à cet appareil : il n'est pas remplacé par celui de la sauvegarde importée.
         Object.assign(this.save, data, { muted: this.save.muted, music: this.save.music });
@@ -372,8 +407,11 @@ export class Game {
       },
       onLegend: () => {
         // Le badge (arme + difficulté jouées) est enregistré tout de suite : il est acquis même si la partie se termine peu après.
+        const hiddenBefore = completedHidden(this.save);
         addLegend(this.save, this.save.weapon, this.save.difficulty);
         this.commit();
+        // Les défis cachés qu'il fait réussir (niveau 100) sont annoncés comme les autres, à la suite de l'annonce du mode Légende.
+        for (const view of hiddenViews(this.save)) if (!hiddenBefore.includes(view.id)) this.ui.showChallengeToast(view);
         sfx.play('legend');
         world.shake(0.7);
         this.ui.showBanner('{crown} LÉGENDE ! 60 s', 'legend');
@@ -493,6 +531,7 @@ export class Game {
 
   /** Enregistre la sauvegarde et rafraîchit les écrans qui l'affichent. */
   private commit(): void {
+    refreshPeriods(this.save, this.now());
     persistSave(this.storage, this.save);
     this.ui.refresh();
   }
@@ -558,6 +597,10 @@ export class Game {
     this.runSpecial = this.save.special;
     this.ui.showGame(amulet, this.runSpecial);
     this.runDifficulty = selectedDifficulty(this.save);
+    // Nouvelle partie : les défis qu'elle fera réussir seront annoncés (une fois chacun).
+    refreshPeriods(this.save, this.now());
+    this.challengeKnown.clear();
+    this.challengeTimer = 0;
     this.state = 'playing';
     const worn = amulet ? amuletOf(amulet.id) : undefined;
     if (worn && amulet) this.ui.showBanner(`${worn.name} ×${amulet.level} : ${worn.describe(amulet.level)}`, 'legend');
@@ -640,6 +683,7 @@ export class Game {
 
     if (this.state === 'playing') {
       run.update(dt, this.input.vector);
+      this.updateChallenges(dt);
       if (run.over) {
         this.state = 'dying';
         this.dyingTimer = DYING_TIME;
@@ -670,6 +714,29 @@ export class Game {
       this.ui.updateHud(player.hp, player.stats.maxHp, run.xp / run.xpNeeded, run.level, run.time, run.kills, run.gold, run.charge);
     }
     this.world.render();
+  }
+
+  /** Mesures de la partie en cours pour les défis (null hors partie). */
+  private currentReport(): RunReport | null {
+    const run = this.run;
+    if (!run || this.state === 'menu' || this.state === 'loading' || this.state === 'gameover') return null;
+    const difficulty = this.runDifficulty ?? selectedDifficulty(this.save);
+    const report = makeReport(run, { weapon: this.runWeapon, difficulty: difficulty.id });
+    return this.liveBoost ? { ...report, ...this.liveBoost } : report;
+  }
+
+  /** Deux fois par seconde : annonce par une petite notification les défis que la partie vient de faire réussir. */
+  private updateChallenges(dt: number): void {
+    this.challengeTimer -= dt;
+    if (this.challengeTimer > 0) return;
+    this.challengeTimer = 0.5;
+    const report = this.currentReport();
+    if (!report) return;
+    for (const view of liveCompleted(this.save, report, this.challengeKnown)) {
+      this.challengeKnown.add(view.id);
+      this.ui.showChallengeToast(view);
+      this.sfx.play('challenge');
+    }
   }
 
   /** Choisit la musique : menu, partie, ou boss tant qu'il y en a un ; atténuée en pause et pendant les choix. */
@@ -773,6 +840,10 @@ export class Game {
     const isRecord = !run.customStart && survived > this.save.bestTime;
     this.save.gold += reward;
     if (isRecord) this.save.bestTime = Math.floor(survived);
+    // La partie compte pour les défis (terminée ou quittée) ; le mode dev ne compte pas.
+    refreshPeriods(this.save, this.now());
+    const report = makeReport(run, { weapon: this.runWeapon, difficulty: difficulty.id });
+    const challenges = applyReport(this.save, this.liveBoost ? { ...report, ...this.liveBoost } : report).map((view) => view.title);
     this.commit();
     this.ui.showGameOver({
       time: survived,
@@ -786,6 +857,7 @@ export class Game {
       amulet: this.runAmulet,
       weapon: this.runWeapon,
       special: this.runSpecial,
+      challenges,
     });
     this.state = 'gameover';
   }
@@ -938,6 +1010,27 @@ export class Game {
             const v = new THREE.Vector3(e.x, e.type.size * 0.35, e.z).project(this.world.camera);
             return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
           });
+      },
+      /** Défis : horloge imposée (ms), vues, mesures ajoutées à la partie en cours, et partie fictive appliquée. */
+      setNow: (ms: number) => {
+        // L'horloge imposée avance ensuite en temps réel (les chronomètres des défis se vérifient en direct).
+        const delta = ms - Date.now();
+        this.now = () => Date.now() + delta;
+        this.commit();
+      },
+      challenges: () => JSON.parse(JSON.stringify({ daily: dailyViews(this.save), weekly: weeklyViews(this.save), permanent: permanentViews(this.save), hidden: hiddenViews(this.save) })) as unknown,
+      liveBoost: (patch: Partial<RunReport> | null) => {
+        this.liveBoost = patch;
+      },
+      applyReport: (patch: Partial<RunReport>) => {
+        const base = makeReport(this.run!, { weapon: this.save.weapon, difficulty: this.save.difficulty });
+        const done = applyReport(this.save, { ...base, ...patch, customStart: false });
+        this.commit();
+        return done.map((v) => v.id);
+      },
+      /** Raccourcit (ou remet au rythme réel avec `false`) les minuteries des coffres et de la notification des défis. */
+      fastAnimations: (on = true) => {
+        this.ui.setTimeScale(on ? 0.1 : 1);
       },
       fillSpecial: () => {
         if (this.run) this.run.charge = 1;

@@ -26,10 +26,8 @@ const BROWSERS = [
   '/usr/bin/chromium-browser',
 ].filter(Boolean);
 
-const VIEWPORTS = [
-  { name: 'pc', width: 1280, height: 720 },
-  { name: 'mobile', width: 390, height: 844 },
-];
+// Le parcours complet se joue au format PC ; les téléphones sont joués au doigt par `orientation`.
+const VIEWPORTS = [{ name: 'pc', width: 1280, height: 720 }];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -692,7 +690,6 @@ async function scenario(page, url, viewport) {
 const DEVICES = [
   { name: 'tel-vertical', width: 390, height: 844 },
   { name: 'tel-horizontal', width: 844, height: 390 },
-  { name: 'petit-vertical', width: 360, height: 640 },
   { name: 'petit-horizontal', width: 667, height: 375 },
 ];
 
@@ -803,6 +800,13 @@ async function orientationScenario(page, url, device) {
   ]);
   await page.eval('window.scrollTo(0, 0); document.querySelector("#overlay-start").scrollTo(0, 0)');
   await shot('1-menu');
+  // À la verticale : le héros reste visible en entier, même avec une arme à l'essai (le bouton « Acheter » prend de la place).
+  if (device.height > device.width) {
+    await checkHeroStage(page, `${device.name} : menu de départ`);
+    await page.click('.weapon-card[data-id="aura"]');
+    await checkHeroStage(page, `${device.name} : menu de départ avec un aperçu`);
+    await page.click('.weapon-card[data-id="rifle"]');
+  }
 
   // --- Boutique et sauvegarde ---
   await page.tapElement('#btn-shop');
@@ -916,7 +920,7 @@ async function orientationScenario(page, url, device) {
       };
       tick();
     })`);
-  const steady = `(() => { const o = document.querySelector('#overlay-reveal'); return !o.classList.contains('quake') && !o.classList.contains('rumbling') && getComputedStyle(o).animationName === 'none'; })()`;
+  const steady = `(() => { const o = document.querySelector('#overlay-reveal'); return !o.classList.contains('quake') && !o.classList.contains('rumbling') && getComputedStyle(o).animationName === 'none' && getComputedStyle(document.querySelector('#reveal-shake')).animationName === 'none'; })()`;
   await page.tapElement('#btn-chest-1');
   await tapAtImpact();
   await page.waitFor('les boutons de fin', actionsShown, 5000);
@@ -1594,6 +1598,91 @@ function scrollOf(page, selector) {
  * (cinq armes, lien d'installation affiché), ainsi que l'onglet Coffres de la boutique, l'onglet Héros de la collection
  * (avec un héros à acheter regardé), la pause, le choix de niveau et la fin de partie.
  */
+/**
+ * Menu à l'horizontale sur téléphone : l'icône et le nom des boutons Boutique, Défis et Collection sont centrés dans leur
+ * bouton, avec ou sans pastille ; la pastille (« ! » ou nombre) est posée par-dessus, au coin haut droit, sans recouvrir
+ * l'icône ou le nom de son bouton, ni un autre bouton, ni sortir de l'écran.
+ */
+async function checkSideButtons(page, label) {
+  for (const state of [{ name: 'sans pastille' }, { name: 'avec « ! » et « 3 »', shop: true, count: '3' }, { name: 'avec « ! » et « 99+ »', shop: true, count: '99+' }]) {
+    const problems = await page.eval(`(() => {
+      const state = ${JSON.stringify(state)};
+      const shop = document.querySelector('#btn-shop');
+      const challenges = document.querySelector('#btn-challenges');
+      const saved = [shop.className, challenges.className, challenges.dataset.count];
+      shop.classList.toggle('ready', !!state.shop);
+      challenges.classList.toggle('ready', !!state.count);
+      challenges.dataset.count = state.count || '';
+      const buttons = ['#btn-shop', '#btn-challenges', '#btn-collection', '#btn-start'].map((s) => document.querySelector(s));
+      // Mesure au repos, sans la pulsation.
+      for (const b of buttons) b.style.animation = 'none';
+      const over = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+      const out = [];
+      for (const button of buttons.slice(0, 3)) {
+        const box = button.getBoundingClientRect();
+        const icon = (button.querySelector('.side-icon svg') ?? button.querySelector('.side-icon')).getBoundingClientRect();
+        const name = button.querySelector('.side-label').getBoundingClientRect();
+        const content = { left: Math.min(icon.left, name.left), right: Math.max(icon.right, name.right), top: Math.min(icon.top, name.top), bottom: Math.max(icon.bottom, name.bottom) };
+        const dx = (content.left + content.right) / 2 - (box.left + box.right) / 2;
+        const dy = (content.top + content.bottom) / 2 - (box.top + box.bottom) / 2;
+        if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) out.push(button.id + ' : contenu décentré de ' + dx.toFixed(1) + ' px en largeur et ' + dy.toFixed(1) + ' px en hauteur');
+        if (!button.classList.contains('ready')) continue;
+        const s = getComputedStyle(button, '::after');
+        const n = (v) => parseFloat(v) || 0;
+        const extra = (a, b) => (s.boxSizing === 'border-box' ? 0 : n(s['padding' + a]) + n(s['padding' + b]) + n(s['border' + a + 'Width']) + n(s['border' + b + 'Width']));
+        const width = n(s.width) + extra('Left', 'Right');
+        const height = n(s.height) + extra('Top', 'Bottom');
+        const border = getComputedStyle(button);
+        const right = box.right - n(border.borderRightWidth) - n(s.right);
+        const top = box.top + n(border.borderTopWidth) + n(s.top);
+        const badge = { left: right - width, right, top, bottom: top + height };
+        const what = button.id + ' (pastille ' + Math.round(width) + '×' + Math.round(height) + ')';
+        if (over(badge, icon) || over(badge, name)) out.push(what + ' : la pastille recouvre l’icône ou le nom');
+        const others = [...buttons.filter((b) => b !== button), ...document.querySelectorAll('#difficulty .diff-btn')];
+        const hit = others.find((b) => over(badge, b.getBoundingClientRect()));
+        if (hit) out.push(what + ' : la pastille recouvre un autre bouton (' + (hit.id || hit.className) + ')');
+        if (badge.left < 0 || badge.top < 0 || badge.right > innerWidth || badge.bottom > innerHeight) out.push(what + ' : la pastille sort de l’écran');
+        if (badge.right < box.right - 6 || badge.top > box.top + 2) out.push(what + ' : la pastille n’est pas au coin haut droit');
+      }
+      for (const b of buttons) b.style.animation = '';
+      shop.className = saved[0];
+      challenges.className = saved[1];
+      challenges.dataset.count = saved[2] ?? '';
+      return out;
+    })()`);
+    check(problems.length === 0, `${label} : Boutique, Défis, Collection ${state.name} : contenu centré, pastilles par-dessus sans rien cacher${problems.length ? ' :\n    ' + problems.join('\n    ') : ''}`);
+  }
+}
+
+/** Les trophées du niveau 100 sur les armes restent dans leur tuile, sans cacher le nom, l'état, le titre « Armes » ni une autre tuile. */
+async function checkTrophies(page, label) {
+  const m = await page.eval(`(() => {
+    const over = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    const texts = (e) => { const range = document.createRange(); range.selectNodeContents(e); return [...range.getClientRects()].filter((r) => r.width > 0); };
+    const cards = [...document.querySelectorAll('#weapons .weapon-card')];
+    const title = texts(document.querySelector('.loadout-weapons .loadout-title'));
+    const out = [];
+    let badges = 0;
+    for (const card of cards) {
+      const badge = card.querySelector('.legend-badge');
+      if (!badge) continue;
+      badges++;
+      const b = badge.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      const id = card.dataset.id;
+      if (b.left < c.left - 0.5 || b.right > c.right + 0.5 || b.top < c.top - 0.5 || b.bottom > c.bottom + 0.5) out.push(id + ' : le trophée dépasse de sa tuile (' + [b.left - c.left, b.top - c.top, c.right - b.right, c.bottom - b.bottom].map(Math.round).join(',') + ')');
+      if (title.some((r) => over(b, r))) out.push(id + ' : le trophée recouvre le titre « Armes »');
+      if ([...card.querySelectorAll('.char-name, .char-status')].some((e) => texts(e).some((r) => over(b, r)))) out.push(id + ' : le trophée cache le nom ou l’état de l’arme');
+      if (over(b, card.querySelector('.weapon-icon svg').getBoundingClientRect())) out.push(id + ' : le trophée mord sur l’icône de l’arme');
+      if (c.right - b.right > 4 || b.top - c.top > 4) out.push(id + ' : le trophée n’est pas au coin haut droit (' + Math.round(c.right - b.right) + ' px de la droite, ' + Math.round(b.top - c.top) + ' px du haut)');
+      if (cards.some((other) => other !== card && over(b, other.getBoundingClientRect()))) out.push(id + ' : le trophée dépasse sur une autre tuile');
+      if (b.width < 11) out.push(id + ' : trophée trop petit pour se voir (' + Math.round(b.width) + ' px)');
+    }
+    return { badges, cards: cards.length, out };
+  })()`);
+  check(m.badges === m.cards && m.cards >= 4 && m.out.length === 0, `${label} : les trophées du niveau 100 restent dans leurs tuiles (${m.badges} trophées sur ${m.cards} armes)${m.out.length ? ' :\n    ' + m.out.join('\n    ') : ''}`);
+}
+
 /** Écran des héros : jamais plus de trois cartes par rangée, quelle que soit la taille de l'écran (décision de l'utilisateur : cadres lisibles). */
 async function checkHeroColumns(page, label) {
   const columns = await page.eval(`(() => {
@@ -1622,6 +1711,7 @@ async function fitScenario(page, url, size) {
   check(!four.hasBar, report('menu à quatre armes', four));
   await shot('1-menu');
   await checkShopBadge(page, `${size.name} : menu`);
+  await checkSideButtons(page, `${size.name} : menu`);
   // Une arme et un pouvoir payants regardés en même temps (le bouton « Acheter » prend la place de la description) : le menu tient toujours.
   await page.click('.weapon-card[data-id="spear"]');
   await page.click('.special-card[data-id="freeze"]');
@@ -1788,6 +1878,7 @@ async function fitScenario(page, url, size) {
   await shot('2-menu-5-armes');
   await checkWeaponAlignment(page, `${size.name} : menu à cinq armes`);
   await checkLoadoutTitles(page, `${size.name} : menu à cinq armes`);
+  await checkTrophies(page, `${size.name} : menu à cinq armes`);
   await checkHeroStage(page, `${size.name} : menu à cinq armes`);
 
   // En partie : pause, choix de niveau et fin de partie.
@@ -2218,7 +2309,7 @@ async function decorScenario(page, url, label) {
 }
 
 /** Les cadres (cartes, boutons, pastilles, barres...) dont le texte ne doit jamais dépasser. */
-const TEXT_FRAMES = '.odds, .info-btn, .credit, .menu-foot, .weapon-card, .diff-btn, .char-card, .side-btn, .btn, .tab, .pill, .shop-row, .swatch, .amulet-row, .card, .reveal-mini, .reveal-card, .bar, .collection-section, .save-box, #banner, .boss-bar, .stats, .changelog-item';
+const TEXT_FRAMES = '.odds, .info-btn, .credit, .menu-foot, .weapon-card, .diff-btn, .char-card, .side-btn, .btn, .tab, .pill, .shop-row, .swatch, .amulet-row, .card, .reveal-mini, .reveal-card, .bar, .collection-section, .save-box, #banner, .boss-bar, .stats, .changelog-item, .challenge, #challenge-toast';
 
 /** Liste les textes qui sortent de leur cadre (liste vide : tout tient). */
 function textOverflows(page) {
@@ -2486,7 +2577,6 @@ async function checkTexts(page, label, pairs = []) {
 
 const TEXT_SIZES = [
   { name: 'tres-petit', width: 320, height: 568 },
-  { name: 'petit', width: 360, height: 640 },
   { name: 'petit-horizontal', width: 667, height: 375 },
 ];
 
@@ -2620,7 +2710,509 @@ async function textScenario(page, url, size) {
   check(page.problems.length === 0, `aucune erreur ni avertissement dans la console${page.problems.length ? ' :\n' + page.problems.join('\n') : ''}`);
 }
 
+/**
+ * Secousses de l'ouverture des coffres, figées à plusieurs instants : le plein écran (son fond) couvre toujours tout l'écran,
+ * sinon on entrevoit l'écran de derrière ; le coffre, lui, bouge toujours.
+ */
+async function checkRevealShake(page, label) {
+  const results = await page.eval(`(() => {
+    const overlay = document.querySelector('#overlay-reveal');
+    const saved = overlay.className;
+    const out = [];
+    for (const [cls, name] of [['quake', 'reveal-quake'], ['rumbling', 'reveal-soft-quake']]) {
+      overlay.classList.remove('quake', 'rumbling');
+      void overlay.offsetWidth;
+      overlay.classList.add(cls);
+      void overlay.offsetWidth;
+      const animations = document.getAnimations().filter((a) => a.animationName === name);
+      let moved = 0;
+      let uncovered = 0;
+      for (const a of animations) {
+        a.pause();
+        const duration = a.effect.getTiming().duration;
+        for (let i = 0; i <= 10; i++) {
+          a.currentTime = (duration * i * 0.999) / 10;
+          const o = overlay.getBoundingClientRect();
+          uncovered = Math.max(uncovered, o.left, o.top, innerWidth - o.right, innerHeight - o.bottom);
+          const s = document.querySelector('#reveal-stage').getBoundingClientRect();
+          moved = Math.max(moved, Math.abs(s.left + s.width / 2 - innerWidth / 2));
+        }
+        a.play();
+      }
+      overlay.classList.remove(cls);
+      out.push({ cls, count: animations.length, moved: Math.round(moved * 10) / 10, uncovered: Math.round(uncovered * 10) / 10 });
+    }
+    overlay.className = saved;
+    return out;
+  })()`);
+  for (const r of results) {
+    const expected = r.cls === 'quake' ? 8 : 1;
+    check(r.count > 0 && r.uncovered <= 0.5, `${label} : secousse « ${r.cls} » : le plein écran couvre toujours tout l’écran (bande découverte : ${r.uncovered} px)`);
+    check(r.moved >= expected, `${label} : secousse « ${r.cls} » : le coffre tremble toujours (${r.moved} px)`);
+  }
+}
+
+/**
+ * Tailles du scénario des défis. Le parcours complet (`full`) ne se joue que sur le plus petit téléphone à l'horizontale ; les
+ * autres tailles ne vérifient que la mise en page (le comportement ne dépend pas de la taille). Une seule taille à la verticale :
+ * le jeu y est très rarement joué sur téléphone (décision de l'utilisateur).
+ */
+const CHALLENGE_SIZES = [
+  ...FIT_SIZES.map((size, i) => ({ ...size, full: i === 0 })),
+  { name: 'tres-petit', width: 320, height: 568 },
+];
+
+/** Mesures énormes : tous les défis du jour, de la semaine et le premier palier de beaucoup de séries sont réussis. */
+const HUGE_REPORT = JSON.stringify({
+  time: 4000, level: 100, kills: 99999, bossKills: 99, coins: 99999, hurts: 0, calmTime: 4000, casts: 999, frozen: 9999, healed: 9999,
+  doubleBoss: 99, bestWindow: 9999,
+  killsBy: { rifle: 99999, aura: 99999, spear: 99999, mines: 99999, blast: 99999, chain: 99999, dash: 99999, beam: 99999 },
+  bossKillsBy: { blast: 99, chain: 99, dash: 99, beam: 99 },
+  maxHits: { blast: 99, chain: 99, dash: 99, beam: 99 },
+});
+
+/** Hauteur de contenu et hauteur visible d'un écran quelconque : une barre de défilement apparaît si la première dépasse la seconde. */
+function scrollInfo(page, selector) {
+  return page.eval(`(() => { const o = document.querySelector(${JSON.stringify(selector)}); return { content: o.scrollHeight, visible: o.clientHeight, hasBar: o.scrollHeight > o.clientHeight + 1 }; })()`);
+}
+
+/**
+ * Écran des défis : trois onglets, barres de progression, chronomètres de renouvellement (minuit à Paris, qui avancent en
+ * direct), récupération des récompenses (pièces, coffres ouverts directement), notification en partie, vue de la pause, défis
+ * cachés (absents puis présents), bilan de fin de partie. Les quotidiens et hebdomadaires, la pause, le menu et la fin de partie
+ * tiennent sans défiler sur téléphone à l'horizontale ; les textes restent dans leurs cadres.
+ */
+async function challengesScenario(page, url, size) {
+  const shot = (name) => page.screenshot(`defis-${size.name}-${name}`);
+  const landscape = size.width > size.height;
+  const label = size.name;
+  const full = !!size.full;
+  /** Pause entre deux touchers pendant l'ouverture des coffres (raccourcie avec les animations accélérées). */
+  let revealStep = 350;
+  await setDevice(page, size.width, size.height);
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('la page de jeu', `!!document.querySelector('#btn-start')`);
+  await page.eval('localStorage.clear()');
+  await page.send('Page.navigate', { url: `${url}?debug` });
+  await page.waitFor('le chargement des modèles', `!!window.__game && document.querySelector('#btn-start') && !document.querySelector('#btn-start').disabled`);
+  await sleep(400);
+  // En portrait, l'invitation à tourner le téléphone se ferme d'abord (elle recouvre le menu).
+  await dismissRotateInvitation(page, label);
+  // Mercredi 8 janvier 2031, 13 h à Paris (12 h UTC) : il reste 11 h jusqu'à minuit et 4 j 11 h jusqu'à lundi. Une date future :
+  // le jeu ignore une date qui recule, et il a déjà tiré les défis du jour réel au chargement.
+  await page.eval(`window.__game.setNow(Date.UTC(2031, 0, 8, 12, 0, 0))`);
+  const views = () => page.eval('window.__game.challenges()');
+
+  // Menu : le bouton Défis (quatrième de la rangée) est atteignable, et tout reste dans l'écran.
+  const reach = await page.reachable('#btn-challenges');
+  check(reach === 'ok', `${label} : le bouton Défis du menu est atteignable au doigt (${reach})`);
+  check(!(await page.eval(`document.querySelector('#btn-challenges').classList.contains('ready')`)), `${label} : sans récompense à récupérer, le bouton Défis n’a pas de pastille`);
+  await checkTexts(page, `${label} : menu avec le bouton Défis`);
+  if (landscape) {
+    const menu = await scrollOf(page, '#overlay-start');
+    check(!menu.hasBar, `${label} : le menu tient sans défiler avec le bouton Défis (contenu ${menu.content} px pour ${menu.visible} px visibles)`);
+  }
+  const hiddenAtStart = (await views()).hidden;
+  check(hiddenAtStart.length === 0, `${label} : aucun défi caché n’existe avant le niveau 100`);
+  await shot('1-menu');
+
+  // Écran des défis : onglets, trois quotidiens, chronomètre, barres à zéro.
+  await page.click('#btn-challenges');
+  check(await page.visible('#overlay-challenges'), `${label} : le bouton Défis ouvre l’écran des défis`);
+  const tabs = await page.eval(`[...document.querySelectorAll('#overlay-challenges .tab')].map((t) => t.textContent.trim())`);
+  check(tabs.join('|') === 'Quotidiens|Hebdomadaires|Permanents', `${label} : trois onglets (${tabs.join(', ')})`);
+  const cards = (selector = '#challenges-list .challenge') => page.eval(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+  check((await cards()) === 3, `${label} : trois défis quotidiens affichés`);
+  const bars = await page.eval(`[...document.querySelectorAll('#challenges-list .challenge-bar')].map((b) => ({ now: Number(b.getAttribute('aria-valuenow')), max: Number(b.getAttribute('aria-valuemax')), width: b.querySelector('.challenge-fill').style.width, count: b.querySelector('.challenge-count').textContent }))`);
+  check(bars.length === 3 && bars.every((b) => b.now === 0 && b.max > 0 && b.width === '0%' && / \/ /.test(b.count)), `${label} : chaque défi a une barre de progression à zéro (${bars.map((b) => b.count).join(' ; ')})`);
+  const dayTimer = await page.text('#challenges-timer');
+  check(/Nouveaux défis dans 1[01] h (59|00|0\d) min|Nouveaux défis dans 10 h 5\d min/.test(dayTimer), `${label} : chronomètre des quotidiens jusqu’à minuit français (« ${dayTimer} »)`);
+  const dayHeights = await page.eval(`(() => ({ title: Math.round(document.querySelector('#overlay-challenges h2').getBoundingClientRect().top), tabs: Math.round(document.querySelector('#overlay-challenges .tabs').getBoundingClientRect().top) }))()`);
+  if (landscape) {
+    const info = await scrollInfo(page, '#overlay-challenges');
+    check(!info.hasBar, `${label} : défis quotidiens : tout tient sans défiler (contenu ${info.content} px pour ${info.visible} px visibles)`);
+  }
+  await checkTexts(page, `${label} : défis quotidiens`);
+  await checkNoTextShadow(page, `${label} : défis quotidiens`, '#overlay-challenges');
+  await shot('2-quotidiens');
+
+  await page.click('#tab-ch-weekly');
+  check((await cards()) === 3, `${label} : trois défis hebdomadaires affichés`);
+  const weekTimer = await page.text('#challenges-timer');
+  check(/Nouveaux défis dans 4 j 1[01] h/.test(weekTimer), `${label} : chronomètre des hebdomadaires jusqu’à lundi minuit français (« ${weekTimer} »)`);
+  const weekHeights = await page.eval(`(() => ({ title: Math.round(document.querySelector('#overlay-challenges h2').getBoundingClientRect().top), tabs: Math.round(document.querySelector('#overlay-challenges .tabs').getBoundingClientRect().top) }))()`);
+  if (landscape) {
+    const info = await scrollInfo(page, '#overlay-challenges');
+    check(!info.hasBar, `${label} : défis hebdomadaires : tout tient sans défiler (contenu ${info.content} px pour ${info.visible} px visibles)`);
+  }
+  await checkTexts(page, `${label} : défis hebdomadaires`);
+  await shot('3-hebdomadaires');
+  await page.click('#tab-ch-permanent');
+  const permanent = await page.eval(`(() => ({ count: document.querySelectorAll('#challenges-list .challenge').length, timerHidden: getComputedStyle(document.querySelector('#challenges-timer')).visibility === 'hidden', title: Math.round(document.querySelector('#overlay-challenges h2').getBoundingClientRect().top), tabs: Math.round(document.querySelector('#overlay-challenges .tabs').getBoundingClientRect().top) }))()`);
+  check(permanent.count === 24, `${label} : 24 défis permanents (une série chacun), ${permanent.count} affichés`);
+  check(permanent.timerHidden, `${label} : les permanents n’ont pas de chronomètre`);
+  check(permanent.title === dayHeights.title && permanent.tabs === dayHeights.tabs && weekHeights.title === dayHeights.title && weekHeights.tabs === dayHeights.tabs, `${label} : le titre et les onglets ne bougent pas d’un onglet à l’autre`);
+  const locked = await page.eval(`document.querySelectorAll('#challenges-list .challenge.locked').length`);
+  check(locked > 0, `${label} : les permanents d’une arme ou d’un pouvoir non possédés montrent un cadenas (${locked})`);
+  await checkTexts(page, `${label} : défis permanents`);
+  await shot('4-permanents');
+  await page.click('#btn-challenges-back');
+  check(!(await page.visible('#overlay-challenges')) && (await page.visible('#overlay-start')), `${label} : Retour revient au menu`);
+
+  if (full) {
+    // Chronomètre en direct : il avance seul tant que l’écran est ouvert, et la liste se renouvelle à minuit français.
+    await page.eval(`window.__game.setNow(Date.UTC(2031, 0, 8, 22, 59, 56))`);
+    const before = (await views()).daily.map((v) => v.id).join('+');
+    await page.click('#btn-challenges');
+    const t1 = await page.text('#challenges-timer');
+    check(/Nouveaux défis dans 0 min 0[1-4] s/.test(t1), `${label} : à 23 h 59 min 56 s à Paris, il reste quelques secondes (« ${t1} »)`);
+    await sleep(1300);
+    const t2 = await page.text('#challenges-timer');
+    check(t1 !== t2, `${label} : le chronomètre avance chaque seconde (« ${t1} » puis « ${t2} »)`);
+    await page.waitFor('le passage à minuit', `document.querySelector('#challenges-timer').textContent.includes('23 h')`, 8000);
+    const after = (await views()).daily.map((v) => v.id).join('+');
+    check(after !== before, `${label} : à minuit français, les défis du jour sont renouvelés sans rouvrir l’écran (avant « ${before} », après « ${after} » ; chronomètre « ${await page.text('#challenges-timer')} » ; enregistré ${await page.eval(`localStorage.getItem('slime-rush.save') ? JSON.parse(localStorage.getItem('slime-rush.save')).challenges.daily.key : ''`)})`);
+    await page.click('#btn-challenges-back');
+    await page.eval(`window.__game.setNow(Date.UTC(2031, 0, 8, 12, 0, 0))`);
+  }
+
+  // Réussite : une partie fictive énorme fait tout réussir ; pastilles chiffrées au menu et sur les onglets, boutons Récupérer.
+  const done = await page.eval(`window.__game.applyReport(${HUGE_REPORT})`);
+  check(done.length >= 6, `${label} : une grosse partie fait réussir des défis (${done.length})`);
+  /** Récompenses qui attendent dans chaque onglet, d'après le jeu. */
+  const counts = () => page.eval(`(() => { const c = window.__game.challenges(); const n = (l) => l.filter((v) => v.done && !v.claimed).length; return { daily: n(c.daily), weekly: n(c.weekly), permanent: n(c.permanent) + n(c.hidden) }; })()`);
+  /** Nombres écrits dans les pastilles (vide : pas de pastille). */
+  const badges = () => page.eval(`(() => { const b = (s, c) => { const e = document.querySelector(s); if (!e.classList.contains(c)) return ''; const content = getComputedStyle(e, '::after').content; return content === '"!"' || content === 'none' ? 'pas un nombre (' + content + ')' : e.dataset.count; }; return { menu: b('#btn-challenges', 'ready'), daily: b('#tab-ch-daily', 'alert'), weekly: b('#tab-ch-weekly', 'alert'), permanent: b('#tab-ch-permanent', 'alert') }; })()`);
+  const written = (n) => (n === 0 ? '' : n > 99 ? '99+' : String(n));
+  const checkBadges = async (when) => {
+    const c = await counts();
+    const b = await badges();
+    const total = c.daily + c.weekly + c.permanent;
+    check(b.menu === written(total) && b.daily === written(c.daily) && b.weekly === written(c.weekly) && b.permanent === written(c.permanent), `${label} : ${when} : les pastilles disent le nombre à récupérer (menu « ${b.menu} » pour ${total} ; onglets « ${b.daily} », « ${b.weekly} », « ${b.permanent} » pour ${c.daily}, ${c.weekly}, ${c.permanent})`);
+  };
+  /** Or écrit en haut de l'écran des défis. */
+  const shownGold = () => page.eval(`Number(document.querySelector('#challenges-gold').textContent.replace(/\\D/g, ''))`);
+  const goldCaughtUp = () => page.waitFor('la montée de l’or', `Number(document.querySelector('#challenges-gold').textContent.replace(/\\D/g, '')) === window.__game.state().gold`, 4000);
+  const claimAllShown = () => page.eval(`getComputedStyle(document.querySelector('#btn-claim-all')).visibility === 'visible'`);
+  /** Déroule l'ouverture plein écran jusqu'à ses boutons (un toucher pour ouvrir, un pour continuer), puis la ferme. */
+  const finishReveal = async () => {
+    if (!(await page.visible('#overlay-reveal'))) return false;
+    const limit = Date.now() + 90000;
+    while (Date.now() < limit && (await page.eval(`document.querySelector('#reveal-actions').classList.contains('hidden')`))) {
+      await page.eval(`document.querySelector('#overlay-reveal').click()`);
+      await sleep(revealStep);
+    }
+    check(!(await page.visible('#reveal-again')), `${label} : pas de bouton « Encore » après des coffres offerts`);
+    await page.click('#reveal-close');
+    check(!(await page.visible('#overlay-reveal')) && (await page.visible('#overlay-challenges')), `${label} : Terminer revient à l’écran des défis`);
+    return true;
+  };
+  await page.click('#btn-challenges');
+  await page.click('#tab-ch-daily');
+  await checkBadges('après une grosse partie');
+  check(await page.eval(`document.querySelectorAll('#challenges-list .challenge.done .challenge-claim').length === 3`), `${label} : les trois quotidiens réussis proposent « Récupérer »`);
+  check(await claimAllShown(), `${label} : « Tout récupérer » apparaît quand plusieurs défis sont réussis`);
+  // L'or en haut à droite, sur la rangée du titre ; « Tout récupérer » sur sa rangée, sous les onglets (il ne vaut que pour l'onglet).
+  const top = await page.eval(`(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const g = r('#challenges-gold'), c = r('#btn-claim-all'), t = r('#overlay-challenges .tabs'), h = r('#overlay-challenges h2'), timer = r('#challenges-timer'), list = r('#challenges-list'); const range = document.createRange(); range.selectNodeContents(document.querySelector('#overlay-challenges h2')); const title = range.getBoundingClientRect(); return { goldRight: g.left >= title.right && innerWidth - g.right <= 30 && g.top < title.bottom && title.top < g.bottom && g.bottom <= t.top + 1, claimBelow: c.top >= t.bottom - 1 && c.bottom <= list.top + 1, centered: Math.abs((c.left + c.right) / 2 - (t.left + t.right) / 2) <= 2, covers: over(g, title) || over(c, t) || over(c, timer) || over(c, list), inside: g.left >= 0 && g.right <= innerWidth && g.top >= 0, tabs: Math.round(t.top), title: Math.round(h.top), timer: Math.round(timer.top), list: Math.round(list.top), where: 'or ' + [g.left, g.top, g.right, g.bottom].map(Math.round).join(',') + ' ; bouton ' + [c.left, c.top, c.right, c.bottom].map(Math.round).join(',') }; })()`);
+  check(top.goldRight && top.inside, `${label} : l’or est en haut à droite, sur la rangée du titre (${top.where})`);
+  check(top.claimBelow && top.centered && !top.covers, `${label} : « Tout récupérer » est sous les onglets, centré, au-dessus des cartes (${top.where})`);
+  const backgrounds = await page.eval(`[getComputedStyle(document.querySelector('#overlay-challenges')).backgroundColor, getComputedStyle(document.querySelector('#overlay-shop')).backgroundColor]`);
+  check(backgrounds[0] === backgrounds[1], `${label} : le fond de l’écran des défis est celui de la Boutique (${backgrounds[0]})`);
+  const titles = await page.eval(`(() => { document.querySelector('#tab-ch-permanent').click(); const t = [...document.querySelectorAll('#challenges-list .challenge:not([data-id^="h-"]) .challenge-title')].map((e) => e.textContent); document.querySelector('#tab-ch-daily').click(); return t; })()`);
+  check(titles.length === 24 && titles.every((t) => / I{1,3}$/.test(t)), `${label} : chaque permanent porte son palier (« ${titles[0]} »)`);
+  await shot('5-reussis');
+  if (landscape) {
+    const info = await scrollInfo(page, '#overlay-challenges');
+    check(!info.hasBar, `${label} : quotidiens réussis : tout tient sans défiler (contenu ${info.content} px pour ${info.visible} px visibles)`);
+  }
+
+  // À la verticale, « Retour » se voit sans avoir à défiler sous les trois quotidiens.
+  if (!landscape) {
+    const back = await page.eval(`(() => { document.querySelector('#overlay-challenges').scrollTo(0, 0); const r = document.querySelector('#btn-challenges-back').getBoundingClientRect(); return { bottom: Math.round(r.bottom), h: innerHeight }; })()`);
+    check(back.bottom <= back.h, `${label} : « Retour » est visible sans défiler (bas du bouton à ${back.bottom} px sur ${back.h})`);
+  }
+
+  // Une récupération : l'or monte en haut de l'écran.
+  const goldBefore = (await page.game()).gold;
+  check((await shownGold()) === goldBefore, `${label} : l’écran des défis affiche l’or du joueur (${goldBefore})`);
+  await page.click('#challenges-list .challenge.done .challenge-claim');
+  const goldAfter = (await page.game()).gold;
+  check(goldAfter > goldBefore, `${label} : « Récupérer » verse la récompense (${goldBefore} → ${goldAfter} pièces)`);
+  await goldCaughtUp();
+  check((await shownGold()) === goldAfter, `${label} : le nombre de pièces monte jusqu’au nouvel or (${goldAfter})`);
+  check(await page.eval(`document.querySelectorAll('#challenges-list .challenge.claimed').length === 1`), `${label} : le défi récupéré se grise (« Récupéré »)`);
+  check((await page.text('#challenges-status')).includes('pièces'), `${label} : le message dit combien de pièces sont versées`);
+  await checkBadges('après une récupération');
+  await checkTexts(page, `${label} : défis réussis`);
+
+  // « Tout récupérer » ne prend que l'onglet affiché.
+  const others = await counts();
+  await page.click('#btn-claim-all');
+  await finishReveal();
+  const afterDaily = await counts();
+  check(afterDaily.daily === 0 && afterDaily.weekly === others.weekly && afterDaily.permanent === others.permanent, `${label} : « Tout récupérer » des quotidiens ne touche pas aux autres onglets (${others.weekly} et ${others.permanent} restent ${afterDaily.weekly} et ${afterDaily.permanent})`);
+  await goldCaughtUp();
+  await checkBadges('après « Tout récupérer » des quotidiens');
+  check(!(await claimAllShown()), `${label} : plus rien à récupérer dans l’onglet : « Tout récupérer » s’efface`);
+  const stayed = await page.eval(`(() => { const y = (s) => Math.round(document.querySelector(s).getBoundingClientRect().top); return { tabs: y('#overlay-challenges .tabs'), title: y('#overlay-challenges h2'), timer: y('#challenges-timer'), list: y('#challenges-list') }; })()`);
+  check(stayed.tabs === top.tabs && stayed.title === top.title && stayed.timer === top.timer && stayed.list === top.list, `${label} : titre, onglets, chronomètre et cartes ne bougent pas quand « Tout récupérer » s’efface`);
+
+  if (full) {
+    /** Ouvre le coffre unique d'un palier permanent et dit combien de temps les boutons de fin ont mis à venir. */
+    const openOneChest = async (id) => {
+      await page.click(`#challenges-list .challenge[data-id="${id}"] .challenge-claim`);
+      const start = Date.now();
+      await page.waitFor('la fin de l’ouverture', `!document.querySelector('#reveal-actions').classList.contains('hidden')`, 12000);
+      const ms = Date.now() - start;
+      await page.click('#reveal-close');
+      return ms;
+    };
+    await page.click('#tab-ch-permanent');
+    const real = await openOneChest('p-boss#0');
+    check(real >= 2500, `${label} : un coffre s’ouvre au rythme réel tant qu’on ne demande rien (${real} ms)`);
+    await page.eval('window.__game.fastAnimations()');
+    revealStep = 90;
+    const fast = await openOneChest('p-double#0');
+    check(fast <= 1200, `${label} : en mode ?debug, l’accélération demandée raccourcit l’ouverture (${fast} ms contre ${real} ms)`);
+  }
+
+  if (full) {
+    // Hebdomadaires : un coffre à récupérer ouvre directement le coffre, sans payer.
+    await page.click('#tab-ch-weekly');
+    const chestCard = await page.eval(`(() => { const c = [...document.querySelectorAll('#challenges-list .challenge.done:not(.claimed)')].find((x) => x.querySelector('.challenge-reward').textContent.includes('coffre')); return c ? c.dataset.id : null; })()`);
+    if (chestCard) {
+      const gold = (await page.game()).gold;
+      await page.click(`#challenges-list .challenge[data-id="${chestCard}"] .challenge-claim`);
+      check(await page.visible('#overlay-reveal'), `${label} : récupérer un défi à coffre ouvre directement le coffre en plein écran`);
+      check((await page.game()).gold >= gold, `${label} : les coffres des défis sont gratuits (or ${gold} → ${(await page.game()).gold})`);
+      await checkRevealShake(page, label);
+      await finishReveal();
+      await goldCaughtUp();
+    }
+    for (let i = 0; i < 4 && (await counts()).weekly > 0; i++) {
+      await page.click('#challenges-list .challenge.done:not(.claimed) .challenge-claim');
+      await finishReveal();
+    }
+    // Permanents : « Tout récupérer » ouvre les coffres dus à la suite, jusqu'au récapitulatif ; plus aucune pastille.
+    await page.click('#tab-ch-permanent');
+    check((await counts()).permanent >= 2, `${label} : des paliers permanents sont réussis`);
+    await page.click('#btn-claim-all');
+    check(await page.visible('#overlay-reveal'), `${label} : « Tout récupérer » ouvre les coffres dus à la suite`);
+    await checkRevealShake(page, label);
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline && (await page.eval(`document.querySelector('#reveal-actions').classList.contains('hidden')`))) {
+      await page.eval(`document.querySelector('#overlay-reveal').click()`);
+      await sleep(revealStep);
+    }
+    check(await page.eval(`!document.querySelector('#reveal-actions').classList.contains('hidden') && !!document.querySelector('.reveal-recap')`), `${label} : l’enchaînement va jusqu’au récapitulatif du butin`);
+    await page.click('#reveal-close');
+    await goldCaughtUp();
+    await checkBadges('tout récupéré');
+    check(await page.eval(`!document.querySelector('#btn-challenges').classList.contains('ready')`), `${label} : tout est récupéré : la pastille du menu disparaît`);
+    check(await page.eval(`document.querySelectorAll('#challenges-list .challenge.done:not(.claimed)').length === 0`), `${label} : plus rien à récupérer à l’écran`);
+  }
+
+  await page.click('#btn-challenges-back');
+
+  if (full) {
+    // Défis cachés : absents jusqu’au niveau 100, puis réussis et récupérables (3 coffres) en tête des permanents.
+    await page.eval('window.__game.unlockAll()');
+    const hidden = (await views()).hidden;
+    check(hidden.length === 1 && hidden[0].id === 'h-first' && hidden[0].done, `${label} : le premier niveau 100 fait apparaître un défi caché réussi`);
+    check(await page.eval(`document.querySelector('#btn-challenges').classList.contains('ready')`), `${label} : le défi caché réussi met la pastille sur le bouton Défis`);
+    await page.click('#btn-challenges');
+    await page.click('#tab-ch-permanent');
+    check(await page.eval(`document.querySelector('#challenges-list .challenge')?.dataset.id === 'h-first'`) || await page.eval(`!!document.querySelector('#challenges-list .challenge[data-id="h-first"]')`), `${label} : le défi caché est affiché parmi les permanents`);
+    await page.click('#btn-challenges-back');
+  }
+
+  // Parties jouées : quitter depuis la pause n'en compte pas une (la mort, plus bas, si).
+  const runsOf = async () => (await views()).permanent.find((v) => v.id.startsWith('p-runs#')).progress;
+  const runsBefore = await runsOf();
+  if (full) {
+    await page.click('#btn-start');
+    await page.waitFor('la partie', 'window.__game.state().state === "playing"', 5000);
+    await sleep(700);
+    await page.click('#btn-pause');
+    await sleep(200);
+    await page.click('#btn-quit');
+    await page.waitFor('le bilan', `!document.querySelector('#overlay-gameover').classList.contains('hidden')`, 5000);
+    check((await runsOf()) === runsBefore, `${label} : quitter la partie depuis la pause ne fait pas avancer le nombre de parties jouées (${runsBefore})`);
+    await page.click('#btn-menu');
+  }
+  // Une amulette équipée allonge le bilan : c'est le pire cas pour la ligne des défis.
+  await page.eval('window.__game.giveAmulets(3)');
+  await page.click('#btn-collection');
+  await page.click('#tab-amulets');
+  await page.click('#amulets-body .amulet-toggle');
+  await page.click('#btn-collection-back');
+
+  // En partie : la notification de réussite apparaît, ne bloque rien, et les suivantes font la queue. Au rythme réel.
+  await page.eval('window.__game.fastAnimations(false)');
+  await page.eval(`window.__game.setNow(Date.UTC(2031, 0, 15, 12, 0, 0))`);
+  // La semaine suivante : les récompenses non récupérées sont perdues, il n'y a toujours que trois défis par liste.
+  const renewed = await views();
+  check(renewed.daily.length === 3 && renewed.weekly.length === 3 && ![...renewed.daily, ...renewed.weekly].some((v) => v.done), `${label} : au renouvellement, trois quotidiens et trois hebdomadaires neufs, sans reste des périodes passées`);
+  await page.eval(`window.__game.liveBoost(${HUGE_REPORT})`);
+  await page.click('#btn-start');
+  await page.waitFor('la partie', 'window.__game.state().state === "playing"', 5000);
+  await page.waitFor('la notification de défi', `document.querySelector('#challenge-toast').classList.contains('show')`, 6000);
+  const toastShownAt = Date.now();
+  // L'animation d'arrivée (un quart de seconde) est finie : la pastille est à sa place.
+  await sleep(450);
+  const toast = await page.eval(`(() => { const t = document.querySelector('#challenge-toast'); const r = t.getBoundingClientRect(); return { text: t.textContent, left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: innerWidth, h: innerHeight, shadow: getComputedStyle(t).textShadow, pointer: getComputedStyle(t).pointerEvents }; })()`);
+  check(/Défi réussi/.test(toast.text) && toast.text.includes('menu'), `${label} : la notification annonce un défi réussi (« ${toast.text} »)`);
+  check(toast.left >= 0 && toast.right <= toast.w && toast.top >= 0 && toast.bottom <= toast.h, `${label} : la notification tient dans l’écran`);
+  check(toast.pointer === 'none' && (toast.shadow === 'none' || toast.shadow === ''), `${label} : la notification ne capte aucun toucher et n’a pas d’ombre de texte`);
+  const overlapHud = await page.eval(`(() => {
+    const t = document.querySelector('#challenge-toast').getBoundingClientRect();
+    return ['#hud-row', '#xp-bar', '#special-box', '#legend'].filter((s) => { const e = document.querySelector(s); if (!e || e.classList.contains('hidden')) return false; const r = e.getBoundingClientRect(); return r.width > 0 && t.left < r.right - 1 && r.left < t.right - 1 && t.top < r.bottom - 1 && r.top < t.bottom - 1; });
+  })()`);
+  check(overlapHud.length === 0, `${label} : la notification ne recouvre pas le HUD${overlapHud.length ? ' (' + overlapHud.join(', ') + ')' : ''}`);
+  if (full) {
+    const firstText = await page.text('#challenge-toast');
+    await page.waitFor('la notification suivante', `document.querySelector('#challenge-toast').textContent !== ${JSON.stringify(firstText)} && document.querySelector('#challenge-toast').classList.contains('show')`, 9000);
+    const lasted = Date.now() - toastShownAt;
+    check(lasted >= 2500, `${label} : plusieurs réussites s’affichent à la suite, chacune le temps d’être lue (la suivante après ${lasted} ms)`);
+    check((await page.game()).state === 'playing', `${label} : la partie continue pendant les notifications`);
+  }
+  // L’annonce de boss passe avant la notification.
+  await sleep(450);
+  await page.eval(`window.__game.banner('Boss ×4 !')`);
+  await sleep(300);
+  const rects = await page.eval(`(() => { const f = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(','); }; return { toast: f('#challenge-toast'), banner: f('#banner'), hud: f('#hud-row') }; })()`);
+  check(!(await page.overlaps('#challenge-toast', '#banner')), `${label} : la notification ne recouvre pas l’annonce de boss (pastille ${rects.toast}, annonce ${rects.banner}, rangée du HUD ${rects.hud})`);
+  await shot('6-notification');
+
+  // Pause : la vue des défis du jour et de la semaine, en lecture seule, avec la progression de la partie en cours.
+  await page.click('#btn-pause');
+  await sleep(300);
+  if (landscape) {
+    const pause = await scrollInfo(page, '#overlay-pause');
+    check(!pause.hasBar, `${label} : pause avec le bouton Défis : tout tient sans défiler (contenu ${pause.content} px pour ${pause.visible} px visibles)`);
+  }
+  check((await page.reachable('#btn-pause-challenges')) === 'ok', `${label} : le bouton Défis de la pause est atteignable au doigt`);
+  await page.click('#btn-pause-challenges');
+  check(await page.visible('#overlay-pause-challenges'), `${label} : le bouton Défis de la pause ouvre la vue des défis`);
+  const pc = await page.eval(`(() => ({ daily: document.querySelectorAll('#pc-daily-list .challenge').length, weekly: document.querySelectorAll('#pc-weekly-list .challenge').length, claim: document.querySelectorAll('#overlay-pause-challenges .challenge-claim').length, dayTimer: document.querySelector('#pc-daily-timer').textContent, weekTimer: document.querySelector('#pc-weekly-timer').textContent, full: [...document.querySelectorAll('#overlay-pause-challenges .challenge-fill')].filter((f) => f.style.width === '100%').length }))()`);
+  check(pc.daily === 3 && pc.weekly === 3, `${label} : la pause montre les 3 quotidiens et les 3 hebdomadaires`);
+  check(pc.claim === 0, `${label} : la vue de la pause est en lecture seule (aucun bouton Récupérer)`);
+  check(/Nouveaux défis dans/.test(pc.dayTimer) && /Nouveaux défis dans/.test(pc.weekTimer), `${label} : chronomètre à côté des quotidiens et des hebdomadaires (« ${pc.dayTimer} » ; « ${pc.weekTimer} »)`);
+  check(pc.full >= 1, `${label} : la progression de la partie en cours est comptée (${pc.full} barres pleines)`);
+  if (landscape) {
+    const info = await scrollInfo(page, '#overlay-pause-challenges');
+    check(!info.hasBar, `${label} : vue des défis de la pause : tout tient sans défiler (contenu ${info.content} px pour ${info.visible} px visibles)`);
+  }
+  await checkTexts(page, `${label} : vue des défis de la pause`);
+  await checkNoTextShadow(page, `${label} : vue des défis de la pause`, '#overlay-pause-challenges');
+  await shot('7-pause');
+  await page.click('#btn-pause-challenges-back');
+  check(!(await page.visible('#overlay-pause-challenges')) && (await page.visible('#overlay-pause')), `${label} : Retour ramène à la pause`);
+  await page.click('#btn-resume');
+  check(!(await page.visible('#overlay-pause')) && !(await page.visible('#overlay-pause-challenges')), `${label} : Reprendre referme la pause`);
+
+  // Fin de partie : le bilan annonce les défis réussis et tient toujours sans défiler.
+  await page.eval('window.__game.kill()');
+  const over = `!document.querySelector('#overlay-gameover').classList.contains('hidden')`;
+  const end = Date.now() + 15000;
+  while (!(await page.eval(over)) && Date.now() < end) {
+    await page.click('#overlay-levelup:not(.hidden) .card');
+    await sleep(150);
+  }
+  await sleep(1500);
+  const line = await page.text('#gameover-challenges');
+  check(await page.visible('#gameover-challenges') && /défi/i.test(line), `${label} : le bilan annonce les défis réussis (« ${line} »)`);
+  // La ligne doit se voir en entier : présente dans la page ne suffit pas (elle a été écrasée à 2 px sur les écrans de 320 px de haut).
+  const foot = await page.eval(`(() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1; const l = r('#gameover-challenges'); const others = ['#btn-menu', '#btn-restart', '#gameover-version', '#best-gameover', '#gameover-stats'].map(r); return { height: Math.round(l.height), font: parseFloat(getComputedStyle(document.querySelector('#gameover-challenges')).fontSize), inside: l.top >= 0 && l.bottom <= innerHeight && l.left >= 0 && l.right <= innerWidth, covered: others.some((o) => over(l, o)), buttons: over(r('#btn-menu'), r('#gameover-version')) || over(r('#btn-restart'), r('#gameover-version')) }; })()`);
+  check(foot.height >= foot.font && foot.inside && !foot.covered && !foot.buttons, `${label} : la ligne des défis réussis se voit en entier, sans rien recouvrir (hauteur ${foot.height} px pour un texte de ${foot.font} px, dans l’écran : ${foot.inside}, recouvrement : ${foot.covered || foot.buttons})`);
+  check(await page.eval(`!document.querySelector('#challenge-toast').classList.contains('show')`), `${label} : la notification a disparu au bilan`);
+  if (full) check((await runsOf()) === runsBefore + 1, `${label} : la mort du héros fait avancer le nombre de parties jouées (${runsBefore} → ${await runsOf()})`);
+  if (landscape) {
+    const gameOver = await scrollInfo(page, '#overlay-gameover');
+    check(!gameOver.hasBar, `${label} : fin de partie avec la ligne des défis : tout tient sans défiler (contenu ${gameOver.content} px pour ${gameOver.visible} px visibles)`);
+  }
+  await checkTexts(page, `${label} : fin de partie avec la ligne des défis`);
+  await shot('8-fin');
+  await page.eval(`window.__game.liveBoost(null)`);
+}
+
+/** Valeur de l'option `--nom=` (vide si absente). */
+function option(name) {
+  return (process.argv.find((a) => a.startsWith(`--${name}=`)) ?? '').slice(name.length + 3);
+}
+
+/**
+ * Les scénarios jouables, dans l'ordre. `sizes` : un passage par taille (au choix avec `--size=`). `onlyByName` : joué
+ * seulement quand on le demande. `fresh` : repart d'un onglet neuf.
+ */
+const SCENARIOS = [
+  { name: 'desktop', sizes: VIEWPORTS, title: (v) => `Format ${v.name} (${v.width}×${v.height})`, run: (page, url, v) => scenario(page, url, v) },
+  { name: 'orientation', sizes: DEVICES, title: (d) => `Téléphone ${d.name} (${d.width}×${d.height}), puis pivoté`, run: (page, url, d) => orientationScenario(page, url, d) },
+  { name: 'decor', onlyByName: true, title: () => `Décor du sol (${option('label') || 'apres'})`, run: (page, url) => decorScenario(page, url, option('label') || 'apres') },
+  { name: 'weapons', title: () => 'Armes (textes sur petits écrans)', run: (page, url) => weaponsScenario(page, url) },
+  { name: 'trident', title: () => 'Trident (PC 1280×720)', run: (page, url) => tridentScenario(page, url) },
+  { name: 'specials', title: () => 'Pouvoirs spéciaux (PC 1280×720)', run: (page, url) => specialsScenario(page, url, { name: 'pc', width: 1280, height: 720 }) },
+  { name: 'fit', sizes: FIT_SIZES, title: (s) => `À l'horizontale, sans défilement : ${s.name} (${s.width}×${s.height})`, run: (page, url, s) => fitScenario(page, url, s) },
+  { name: 'texts', sizes: TEXT_SIZES, title: (s) => `Textes sur écran ${s.name} (${s.width}×${s.height})`, run: (page, url, s) => textScenario(page, url, s) },
+  { name: 'challenges', sizes: CHALLENGE_SIZES, title: (s) => `Défis : ${s.name} (${s.width}×${s.height}), ${s.full ? 'parcours complet' : 'mise en page'}`, run: (page, url, s) => challengesScenario(page, url, s) },
+  {
+    name: 'platforms',
+    fresh: true,
+    sizes: [...PLATFORMS, ...TABLETS.map((t) => ({ ...t, tablet: true }))],
+    title: (p) => (p.tablet ? `Tablette ${p.name} (${p.width}×${p.height})` : `Plateforme ${p.name} (${p.width}×${p.height}, densité ${p.dpr})`),
+    run: async (page, url, p) => {
+      if (p.tablet) return tabletScenario(page, url, p);
+      await platformScenario(page, url, p);
+      console.log('  Plein écran et orientation');
+      page.problems.length = 0;
+      await screenScenario(page, url, p);
+    },
+  },
+];
+
+/** Ce qu'il faut jouer d'après les arguments. Un nom mal tapé ou un choix vide est une erreur, jamais un « tout passe ». */
+function buildPlan() {
+  const unknownOption = process.argv.slice(2).filter((a) => !/^--(only|size|label)=.+/.test(a));
+  if (unknownOption.length) throw new Error(`Option inconnue ou vide : ${unknownOption.join(' ')}. Options : --only=a,b  --size=x,y  --label=nom.`);
+  const list = (name) => option(name).split(',').map((x) => x.trim()).filter(Boolean);
+  const only = list('only');
+  const sizes = list('size');
+  const names = SCENARIOS.map((s) => s.name);
+  const unknown = only.filter((n) => !names.includes(n));
+  if (unknown.length) throw new Error(`Scénario inconnu : ${unknown.join(', ')}. Scénarios : ${names.join(', ')}.`);
+  const chosen = SCENARIOS.filter((s) => (only.length ? only.includes(s.name) : !s.onlyByName));
+  const available = [...new Set(chosen.flatMap((s) => s.sizes?.map((z) => z.name) ?? []))];
+  const missing = sizes.filter((n) => !available.includes(n));
+  if (missing.length) throw new Error(`Taille inconnue : ${missing.join(', ')}. Tailles des scénarios choisis : ${available.join(', ') || 'aucune (ils n’ont qu’un format)'}.`);
+  const plan = chosen.flatMap((s) =>
+    s.sizes ? s.sizes.filter((z) => !sizes.length || sizes.includes(z.name)).map((z) => ({ scenario: s, size: z, label: `${s.name} ${z.name}` })) : [{ scenario: s, size: null, label: s.name }],
+  );
+  if (!plan.length) throw new Error('Rien à jouer avec ces options.');
+  return plan;
+}
+
+/** Durée de chaque taille et de chaque scénario, puis le total (affichées même après un échec). */
+function printTimings(timings, total) {
+  const seconds = (ms) => `${(ms / 1000).toFixed(1).padStart(7)} s`;
+  console.log('\nDurées :');
+  for (const name of new Set(timings.map((t) => t.scenario))) {
+    const rows = timings.filter((t) => t.scenario === name);
+    if (rows.length > 1 || rows[0].label !== name) for (const t of rows) console.log(`    ${t.ok ? '✓' : '✗'} ${t.label.padEnd(40)}${seconds(t.ms)}`);
+    console.log(`  ${rows.every((t) => t.ok) ? '✓' : '✗'} ${name.padEnd(42)}${seconds(rows.reduce((sum, t) => sum + t.ms, 0))}`);
+  }
+  console.log(`  Total, démarrage compris${' '.repeat(20)}${seconds(total)}`);
+}
+
 async function main() {
+  let plan;
+  try {
+    plan = buildPlan();
+  } catch (error) {
+    console.error(`✗ ${error.message}`);
+    process.exit(2);
+  }
+  const started = Date.now();
+  const timings = [];
   const browserPath = BROWSERS.find((p) => existsSync(p));
   if (!browserPath) throw new Error('Aucun navigateur Chromium trouvé. Indiquez son chemin dans la variable BROWSER_PATH.');
 
@@ -2682,71 +3274,21 @@ async function main() {
       page = await connect(tab);
     };
 
-    const only = (process.argv.find((a) => a.startsWith('--only=')) ?? '').slice(7);
-    if (!only || only === 'desktop') {
-      for (const viewport of VIEWPORTS) {
-        console.log(`\nFormat ${viewport.name} (${viewport.width}×${viewport.height})`);
-        page.problems.length = 0;
-        await scenario(page, url, viewport);
+    const refreshed = new Set();
+    for (const { scenario: chosen, size, label } of plan) {
+      if (chosen.fresh && !refreshed.has(chosen.name)) {
+        await freshTab();
+        refreshed.add(chosen.name);
       }
-    }
-    if (!only || only === 'orientation') {
-      for (const device of DEVICES) {
-        console.log(`\nTéléphone ${device.name} (${device.width}×${device.height}), puis pivoté`);
-        page.problems.length = 0;
-        await orientationScenario(page, url, device);
-      }
-    }
-    if (only === 'decor') {
-      const label = (process.argv.find((a) => a.startsWith('--label=')) ?? '--label=apres').slice(8);
-      console.log(`
-Décor du sol (${label})`);
+      console.log(`\n${chosen.title(size)}`);
       page.problems.length = 0;
-      await decorScenario(page, url, label);
-    }
-    if (!only || only === 'weapons') {
-      console.log('\nArmes (textes sur petits écrans)');
-      page.problems.length = 0;
-      await weaponsScenario(page, url);
-    }
-    if (!only || only === 'trident') {
-      console.log('\nTrident (PC 1280×720)');
-      page.problems.length = 0;
-      await tridentScenario(page, url);
-    }
-    if (!only || only === 'specials') {
-      console.log('\nPouvoirs spéciaux (PC 1280×720)');
-      page.problems.length = 0;
-      await specialsScenario(page, url, { name: 'pc', width: 1280, height: 720 });
-    }
-    if (!only || only === 'fit') {
-      for (const size of FIT_SIZES) {
-        console.log(`\nÀ l'horizontale, sans défilement : ${size.name} (${size.width}×${size.height})`);
-        page.problems.length = 0;
-        await fitScenario(page, url, size);
-      }
-    }
-    if (!only || only === 'texts') {
-      for (const size of TEXT_SIZES) {
-        console.log(`\nTextes sur écran ${size.name} (${size.width}×${size.height})`);
-        page.problems.length = 0;
-        await textScenario(page, url, size);
-      }
-    }
-    if (!only || only === 'platforms') {
-      await freshTab();
-      for (const platform of PLATFORMS) {
-        console.log(`\nPlateforme ${platform.name} (${platform.width}×${platform.height}, densité ${platform.dpr})`);
-        page.problems.length = 0;
-        await platformScenario(page, url, platform);
-        console.log('  Plein écran et orientation');
-        page.problems.length = 0;
-        await screenScenario(page, url, platform);
-      }
-      for (const tablet of TABLETS) {
-        console.log(`\nTablette ${tablet.name} (${tablet.width}×${tablet.height})`);
-        page.problems.length = 0;
-        await tabletScenario(page, url, tablet);
+      const begin = Date.now();
+      let ok = false;
+      try {
+        await chosen.run(page, url, size);
+        ok = true;
+      } finally {
+        timings.push({ scenario: chosen.name, label, ms: Date.now() - begin, ok });
       }
     }
     page.ws.close();
@@ -2758,6 +3300,7 @@ Décor du sol (${label})`);
     browser.kill();
     await new Promise((resolve) => server.httpServer.close(resolve));
   }
+  printTimings(timings, Date.now() - started);
   process.exit(failed ? 1 : 0);
 }
 

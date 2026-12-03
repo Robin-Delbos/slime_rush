@@ -88,8 +88,8 @@ describe('Journal des nouveautés dans le jeu', () => {
 
   it('cache le menu quand il est ouvert, et se referme avec les autres écrans', () => {
     // Même traitement que les crédits : il couvre le menu, la 3D n'a plus à tourner à pleine cadence, et il se ferme avec le reste.
-    expect(uiSource).toContain('[this.shop, this.saveScreen, this.credits, this.changelog, this.collection].some');
-    expect(uiSource).toContain('[this.shop, this.saveScreen, this.credits, this.changelog, this.reveal].some');
+    expect(uiSource).toContain('[this.shop, this.saveScreen, this.credits, this.changelog, this.collection, this.challengesUi.screen].some');
+    expect(uiSource).toContain('[this.shop, this.saveScreen, this.credits, this.changelog, this.reveal, this.challengesUi.screen].some');
     expect(uiSource).toContain('this.credits, this.changelog, this.collection, this.levelUp');
   });
 });

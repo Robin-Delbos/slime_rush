@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { RunStats } from './runstats';
 import { BOSS_TYPES, Enemies, NO_MODS, type Enemy, type EnemyMods, type EnemyVisuals } from './enemies';
 import { Pickups, type PickupKind } from './pickups';
 import { Player, baseStats, type MoveInput, type Stats } from './player';
@@ -115,6 +116,8 @@ export class Run {
   readonly weapons: Weapons;
   readonly pickups: Pickups;
   readonly upgradeLevels = new Map<string, number>();
+  /** Mesures de la partie pour les défis (tués par source, lancers, boss...). */
+  readonly stats = new RunStats();
 
   time = 0;
   kills = 0;
@@ -185,6 +188,7 @@ export class Run {
     this.weapons.style = setup.style ?? { projectile: null, trail: null };
     const weapon = setup.weapon ?? DEFAULT_WEAPON;
     if (this.weapons.levelUp(weapon) > 0) this.upgradeLevels.set(WEAPON_PREFIX + weapon, 1);
+    this.stats.reset();
     this.time = 0;
     this.kills = 0;
     this.bossKills = 0;
@@ -272,6 +276,7 @@ export class Run {
     this.charge = 0;
     this.chargeLocked = true;
     const cast = castSpecialEffect(this.special, this.player, this.enemies, this.dash, x, z);
+    this.stats.noteCast(cast.id, cast.hits, cast.healed);
     this.events.onSpecial?.(cast);
     return true;
   }
@@ -291,6 +296,7 @@ export class Run {
     player.update(dt, dashing ? NO_MOVE : move);
     if (dashing) {
       this.dash.step(dt, player, this.enemies);
+      if (!this.dash.active) this.stats.noteDashHits(this.dash.lastHits);
       this.chargeLocked = true;
     }
     this.updateBosses(dt);
@@ -298,6 +304,7 @@ export class Run {
     this.weapons.update(dt, this.time, player, this.enemies);
     this.enemies.sweepDead((e) => {
       this.kills++;
+      this.stats.noteKill(e.lastSource, !!e.boss, this.survived);
       if (e.boss) {
         this.bossKills++;
         this.dropBossLoot(e);
@@ -320,6 +327,7 @@ export class Run {
     this.hurtCooldown -= dt;
     if (player.hurt && this.hurtCooldown <= 0) {
       this.events.onPlayerHurt?.();
+      this.stats.noteHurt(this.survived);
       this.hurtCooldown = 0.4;
     }
     player.hurt = false;

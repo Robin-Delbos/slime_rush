@@ -16,6 +16,7 @@ export type SoundName =
   | 'special'
   | 'boss'
   | 'legend'
+  | 'challenge'
   | 'mythic'
   | 'chest'
   | 'rumble'
@@ -220,6 +221,11 @@ export class Sfx {
         // Craquement du couvercle, puis scintillement.
         this.tone('sawtooth', 180, 90, 0.18, 0.12);
         [784, 988, 1319, 1568].forEach((f, i) => this.tone('triangle', f, f, 0.16, 0.1, 0.2 + i * 0.07));
+        break;
+      case 'challenge':
+        // Défi réussi : deux notes claires qui montent, courtes (la partie continue).
+        [784, 1175].forEach((f, i) => this.tone('triangle', f, f, 0.16, 0.1, i * 0.1));
+        this.tone('sine', 1568, 1568, 0.3, 0.05, 0.22);
         break;
       case 'legend':
         // Fanfare ascendante suivie de scintillements.

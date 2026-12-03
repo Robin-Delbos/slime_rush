@@ -1590,7 +1590,8 @@ h2 {
 #overlay-save,
 #overlay-credits,
 #overlay-changelog,
-#overlay-collection {
+#overlay-collection,
+#overlay-challenges {
   background: rgba(20, 24, 64, 0.92);
 }
 
@@ -1987,7 +1988,20 @@ h2 {
   }
 }
 
-#overlay-reveal.quake {
+/* Le contenu du plein écran, dans la même disposition que lui. C'est lui qui tremble : si le fond bougeait, il découvrirait
+   un instant l'écran situé derrière. */
+#reveal-shake {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+  padding: inherit;
+}
+
+#overlay-reveal.quake #reveal-shake {
   animation: reveal-quake 0.5s linear;
 }
 
@@ -2217,7 +2231,7 @@ h2 {
   }
 }
 
-#overlay-reveal.rumbling {
+#overlay-reveal.rumbling #reveal-shake {
   animation: reveal-soft-quake 0.08s linear infinite alternate;
 }
 
@@ -2562,7 +2576,7 @@ h2 {
   .reveal-recap,
   .reveal-icon,
   .reveal-rays,
-  #overlay-reveal.quake,
+  #overlay-reveal.quake #reveal-shake,
   #reveal-flash.go,
   #reveal-hint,
   .confetti,
@@ -2853,7 +2867,7 @@ h2 {
   .reveal-impact,
   .reveal-dust,
   .reveal-leak,
-  #overlay-reveal.rumbling {
+  #overlay-reveal.rumbling #reveal-shake {
     animation: none;
   }
 }
@@ -3298,13 +3312,13 @@ html[data-device='mobile'] #overlay-gameover {
     line-height: 1.15;
   }
 
-  /* Boutique et Collection : icône et nom côte à côte, pour moins de hauteur. Le contenu est un peu abaissé (marge en haut
-     seulement) : le badge « ! » tient au-dessus du nom. */
+  /* Boutique, Collection et Défis : icône et nom côte à côte, pour moins de hauteur, et centrés. La marge sur les côtés
+     laisse au coin haut droit la place de la pastille, posée par-dessus sans rien cacher. */
   .main-actions .side-btn {
     flex-direction: row;
     gap: 6px;
     min-width: 0;
-    padding: 6px 10px 0;
+    padding: 0 14px;
     border-width: 2px;
     border-radius: 14px;
   }
@@ -3313,13 +3327,18 @@ html[data-device='mobile'] #overlay-gameover {
     font-size: 20px;
   }
 
-  /* Badge « ! » de la Boutique : petit et haut perché, au-dessus du nom sans le recouvrir, et sous les difficultés. */
+  .main-actions .side-label {
+    line-height: 1.1;
+  }
+
+  /* Badge « ! » de la Boutique : petit et haut perché, à côté du nom sans le recouvrir, et sous les difficultés. Il déborde
+     peu à droite (l'écart avec le bouton voisin est de 8 px, et le bouton pulse). */
   .side-btn.ready::after {
     top: -5px;
-    right: -3px;
-    width: 16px;
-    height: 16px;
-    font-size: 11px;
+    right: -6px;
+    width: 14px;
+    height: 14px;
+    font-size: 10px;
   }
 
   .main-actions .btn {
@@ -4016,5 +4035,616 @@ button.version {
   #specials .char-name {
     font-size: clamp(8.5px, calc((var(--w) - 14px) / 6.4), 11px);
     line-height: 1.15;
+  }
+}
+
+/* ---------- Défis (spec 030) ---------- */
+
+/* Quatre boutons dans la rangée du bas du menu (Boutique, Jouer, Collection, Défis) : les boutons latéraux se resserrent. */
+@media (max-width: 520px) {
+  .main-actions {
+    gap: 6px;
+  }
+
+  .main-actions .side-btn {
+    min-width: 56px;
+    padding: 6px 4px;
+  }
+
+  .main-actions .side-label {
+    font-size: 11px;
+  }
+}
+
+#overlay-challenges {
+  /* Le titre et les onglets ne bougent pas d'un onglet à l'autre : le contenu part du haut, jamais centré. */
+  justify-content: flex-start;
+}
+
+/* Titre centré, l'or à droite sur la même rangée ; « Tout récupérer » centré sous les onglets. */
+.challenges-head {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 100%;
+}
+
+#challenges-gold {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+
+.challenges-claim {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+}
+
+#btn-claim-all {
+  padding: 5px 14px;
+  font-size: 14px;
+}
+
+#btn-claim-all.invisible {
+  visibility: hidden;
+}
+
+/* Petit téléphone à la verticale : écran resserré, pour que « Retour » reste visible sous les trois défis. */
+@media (orientation: portrait) and (max-width: 380px) {
+  #overlay-challenges {
+    gap: 7px;
+    padding: 10px 10px;
+  }
+
+  #overlay-challenges h2 {
+    font-size: 24px;
+    line-height: 1.1;
+  }
+
+  #challenges-list {
+    gap: 6px;
+  }
+
+  #challenges-list .challenge {
+    gap: 7px;
+    padding: 5px 8px;
+  }
+
+  #challenges-list .challenge-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  #overlay-challenges > .btn {
+    padding: 7px 28px;
+    font-size: 18px;
+  }
+}
+
+/* Pastilles chiffrées (nombre de récompenses à récupérer) à la place du « ! ». */
+#btn-challenges.ready::after,
+#overlay-challenges .tab.alert::after {
+  content: attr(data-count);
+  width: auto;
+  min-width: 20px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+/* Trois onglets dont « Hebdomadaires » : le texte se réduit avec la largeur de l'écran pour tenir dans son cadre. */
+#overlay-challenges .tab {
+  padding-left: 3px;
+  padding-right: 3px;
+  font-size: clamp(10px, 3.2vw, 15px);
+}
+
+.challenges-timer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 0;
+  min-height: 1.3em;
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffe9a8;
+}
+
+.challenges-timer.hidden {
+  visibility: hidden;
+  display: flex;
+}
+
+.challenges-timer svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+#challenges-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 520px;
+}
+
+.challenge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.14);
+  text-align: left;
+}
+
+.challenge.done {
+  border-color: #ffe14d;
+  background: rgba(255, 225, 77, 0.2);
+}
+
+.challenge.claimed,
+.challenge.locked {
+  opacity: 0.62;
+}
+
+.challenge-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.challenge-icon {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+}
+
+.challenge-icon svg,
+.challenge-lock svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.challenge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.challenge-title {
+  font-size: 15px;
+  line-height: 1.15;
+}
+
+.challenge-text {
+  font-size: 12.5px;
+  line-height: 1.2;
+  opacity: 0.92;
+}
+
+.challenge-bar {
+  position: relative;
+  height: 16px;
+  margin-top: 2px;
+  overflow: hidden;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-radius: 9px;
+  background: rgba(10, 14, 40, 0.55);
+}
+
+.challenge-fill {
+  height: 100%;
+  background: linear-gradient(180deg, #8dff6f, #2fb84a);
+}
+
+.challenge.done .challenge-fill {
+  background: linear-gradient(180deg, #fff58a, #ffb02e);
+}
+
+.challenge-count {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+}
+
+.challenge-side {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 88px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.challenge-reward {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.challenge-reward svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+
+.challenge-state {
+  font-size: 11px;
+  line-height: 1.15;
+  opacity: 0.9;
+}
+
+.challenge-lock {
+  width: 16px;
+  height: 16px;
+}
+
+.challenge-claim {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+/* Notification de réussite en partie : une pastille pleine (pas d'ombre de texte), en haut, qui ne bloque rien. */
+#challenge-toast {
+  align-self: center;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  padding: 6px 14px;
+  border: 3px solid #ffe14d;
+  border-radius: 16px;
+  background: #1d2563;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.2;
+  pointer-events: none;
+}
+
+#challenge-toast.show {
+  display: flex;
+  animation: challenge-toast-in 3.2s ease-out forwards;
+}
+
+#challenge-toast .toast-icon {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+}
+
+#challenge-toast .toast-icon svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#challenge-toast .toast-text {
+  min-width: 0;
+}
+
+#challenge-toast .toast-hint {
+  flex: 0 1 auto;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+@keyframes challenge-toast-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+  8%,
+  88% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #challenge-toast.show {
+    animation: none;
+  }
+}
+
+/* Vue de la pause : deux colonnes en lecture seule, sans bouton ni récompense. */
+#overlay-pause-challenges {
+  justify-content: flex-start;
+  /* Opaque : l'écran de pause, dessous, ne doit pas transparaître à travers les cartes. */
+  background: rgb(20, 24, 62);
+}
+
+.pc-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 820px;
+}
+
+.pc-column {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pc-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.pc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pc-list .challenge-side {
+  display: none;
+}
+
+/* Défis à l'horizontale sur téléphone : trois cartes côte à côte, sans défiler pour les quotidiens et les hebdomadaires. */
+@media (orientation: landscape) and (max-height: 480px) {
+  #overlay-challenges {
+    gap: 5px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-bottom: 8px;
+  }
+
+  #overlay-challenges h2 {
+    font-size: 20px;
+    line-height: 1.1;
+  }
+
+  #overlay-challenges .tab {
+    padding: 3px 4px;
+    font-size: 12px;
+  }
+
+  #overlay-challenges .challenges-timer {
+    font-size: 12px;
+    min-height: 1.2em;
+  }
+
+  #challenges-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    max-width: 820px;
+  }
+
+  #challenges-list .challenge {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    padding: 4px 6px;
+    border-radius: 11px;
+  }
+
+  #challenges-list .challenge-icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  #challenges-list .challenge-title {
+    font-size: 12.5px;
+  }
+
+  #challenges-list .challenge-text {
+    font-size: 10.5px;
+    line-height: 1.15;
+  }
+
+  #challenges-list .challenge-bar {
+    height: 14px;
+  }
+
+  #challenges-list .challenge-count {
+    font-size: 9.5px;
+  }
+
+  #challenges-list .challenge-side {
+    flex-direction: row;
+    justify-content: space-between;
+    min-width: 0;
+    font-size: 11px;
+  }
+
+  #challenges-list .challenge-claim {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+
+  #overlay-challenges #challenges-status {
+    margin: 0;
+    min-height: 1.1em;
+    font-size: 12px;
+  }
+
+  #btn-claim-all {
+    padding: 3px 12px;
+    font-size: 12px;
+    border-width: 2px;
+    box-shadow: none;
+  }
+
+  #overlay-challenges > .btn {
+    font-size: 16px;
+    padding: 4px 24px;
+  }
+
+  /* La pastille chiffrée est plus large (jusqu'à « 99+ ») : le bouton Défis garde plus de marge de chaque côté. */
+  .main-actions #btn-challenges {
+    padding: 0 22px;
+  }
+
+  .main-actions #btn-challenges.ready::after {
+    width: auto;
+    min-width: 14px;
+    padding: 0 3px;
+    font-size: 9.5px;
+  }
+
+  #overlay-pause-challenges {
+    gap: 4px;
+    padding-top: calc(6px + env(safe-area-inset-top));
+    padding-bottom: 6px;
+  }
+
+  #overlay-pause-challenges h2 {
+    font-size: 18px;
+    line-height: 1.1;
+  }
+
+  .pc-title {
+    font-size: 13px;
+  }
+
+  #overlay-pause-challenges .challenges-timer {
+    font-size: 11px;
+    min-height: 1.1em;
+  }
+
+  .pc-list {
+    gap: 3px;
+  }
+
+  .pc-list .challenge {
+    padding: 3px 6px;
+    gap: 5px;
+    border-radius: 9px;
+  }
+
+  .pc-list .challenge-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .pc-list .challenge-title {
+    display: none;
+  }
+
+  .pc-list .challenge-text {
+    font-size: 10px;
+    line-height: 1.1;
+  }
+
+  .pc-list .challenge-bar {
+    height: 12px;
+    margin-top: 1px;
+    border-width: 1px;
+  }
+
+  .pc-list .challenge-count {
+    font-size: 9px;
+  }
+
+  #challenge-toast {
+    padding: 3px 10px;
+    border-width: 2px;
+    border-radius: 12px;
+    font-size: 12px;
+  }
+
+  #challenge-toast .toast-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  #challenge-toast .toast-hint {
+    font-size: 10px;
+  }
+}
+
+/* Meilleur temps et défis réussis. Ils ne rétrécissent jamais : sur un écran bas, la ligne des défis disparaissait
+   (écrasée à 2 px, car son débordement caché la laissait seule rétrécir). */
+.gameover-foot {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+#gameover-challenges {
+  flex: 0 0 auto;
+  margin: 0;
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 800;
+  color: #ffe9a8;
+}
+
+@media (orientation: landscape) and (max-height: 480px) {
+  .gameover-foot {
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .gameover-foot > p {
+    margin: 0;
+    min-width: 0;
+  }
+}
+
+/* ---------- Trophée des armes (niveau 100) à l'horizontale ---------- */
+
+/* Les tuiles sont en deux colonnes serrées sous le titre « Armes » : à cheval sur le coin, le trophée débordait sur la tuile
+   voisine et sur le titre. Il reste dans sa tuile, au coin haut droit, avec sa place réservée à droite du nom et de l'état :
+   il ne mord ni sur l'icône ni sur le texte. */
+@media (orientation: landscape) and (min-width: 560px) {
+  #weapons .weapon-card.crowned {
+    padding-right: 19px;
+  }
+
+  #weapons .legend-badge {
+    top: 0;
+    right: 0;
+    left: auto;
+    width: 16px;
+    height: 16px;
+    border-width: 1px;
+    box-shadow: 0 0 5px rgba(255, 210, 80, 0.9);
+    font-size: 10px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 560px) and (max-height: 480px) {
+  #weapons .weapon-card.crowned {
+    padding-right: 15px;
+  }
+
+  #weapons .legend-badge {
+    width: 13px;
+    height: 13px;
+    font-size: 8px;
   }
 }

@@ -60,6 +60,10 @@ export interface SpecialCast {
   fromZ: number;
   /** Éclair : les ennemis frappés, dans l'ordre. Faisceau et Ruée : le point d'arrivée. Sinon vide. */
   points: Point[];
+  /** Ennemis touchés par ce lancer (gelés, pour le Gel) ; la Ruée les compte en route (`Dash.lastHits`). Pour les défis. */
+  hits: number;
+  /** PV réellement rendus au héros (Régénération). Pour les défis. */
+  healed: number;
 }
 
 /** Direction (vecteur unitaire) de (player) vers (x, z) ; devant le héros s'il est exactement dessus. */
@@ -84,6 +88,8 @@ export class Dash {
   private dz = 0;
   private speed = 0;
   private readonly hit = new Set<Enemy>();
+  /** Ennemis traversés par la dernière ruée terminée (pour les défis). */
+  lastHits = 0;
 
   get active(): boolean {
     return this.time > 0;
@@ -92,6 +98,7 @@ export class Dash {
   reset(): void {
     this.time = 0;
     this.hit.clear();
+    this.lastHits = 0;
   }
 
   /** Lance la ruée vers (x, z) ; renvoie le point d'arrivée. */
@@ -135,15 +142,19 @@ export class Dash {
       const ex = e.x - player.x;
       const ez = e.z - player.z;
       const d = Math.hypot(ex, ez) || 0.0001;
-      enemies.hit(e, damage, ex / d, ez / d);
+      enemies.hit(e, damage, ex / d, ez / d, 'dash');
     }
-    if (this.time <= 0) this.hit.clear();
+    if (this.time <= 0) {
+      this.lastHits = this.hit.size;
+      this.hit.clear();
+    }
   }
 }
 
 /** Explosion : blesse et repousse tous les ennemis dans le rayon, plus fort qu'un tir. */
 function blast(player: Player, enemies: Enemies, x: number, z: number): SpecialCast {
   const damage = player.stats.damage * SPECIAL_DAMAGE;
+  let hits = 0;
   // Copie de la liste : les callbacks de hit ne doivent pas perturber le parcours.
   for (const e of [...enemies.list]) {
     const dx = e.x - x;
@@ -152,9 +163,10 @@ function blast(player: Player, enemies: Enemies, x: number, z: number): SpecialC
     if (d > SPECIAL_RADIUS + e.radius) continue;
     // Recul vers l'extérieur de l'explosion, plus fort que celui d'un tir.
     const push = d > 0.001 ? 4 / d : 0;
-    enemies.hit(e, damage, dx * push, dz * push);
+    enemies.hit(e, damage, dx * push, dz * push, 'blast');
+    hits++;
   }
-  return { id: 'blast', x, z, radius: SPECIAL_RADIUS, fromX: player.x, fromZ: player.z, points: [] };
+  return { id: 'blast', x, z, radius: SPECIAL_RADIUS, fromX: player.x, fromZ: player.z, points: [], hits, healed: 0 };
 }
 
 /** Foudre en chaîne : frappe l'ennemi le plus proche du point, puis saute d'ennemi en ennemi sans jamais frapper deux fois le même. */
@@ -186,30 +198,33 @@ function chain(player: Player, enemies: Enemies, x: number, z: number): SpecialC
   let from: Point = { x, z };
   for (const e of targets) {
     const d = Math.hypot(e.x - from.x, e.z - from.z) || 0.0001;
-    enemies.hit(e, damage, (e.x - from.x) / d, (e.z - from.z) / d);
+    enemies.hit(e, damage, (e.x - from.x) / d, (e.z - from.z) / d, 'chain');
     points.push({ x: e.x, z: e.z });
     from = e;
   }
-  return { id: 'chain', x, z, radius: CHAIN_JUMP, fromX: player.x, fromZ: player.z, points };
+  return { id: 'chain', x, z, radius: CHAIN_JUMP, fromX: player.x, fromZ: player.z, points, hits: targets.length, healed: 0 };
 }
 
 /** Gel : fige les ennemis de la zone (les boss sont ralentis) et leur inflige des dégâts. */
 function freeze(player: Player, enemies: Enemies, x: number, z: number): SpecialCast {
   const damage = player.stats.damage * FREEZE_DAMAGE;
   const near = enemies.nearby(x, z, FREEZE_RADIUS);
+  let hits = 0;
   for (let k = 0; k < near; k++) {
     const e = enemies.list[enemies.nearIds[k]];
     if (e.hp <= 0 || Math.hypot(e.x - x, e.z - z) > FREEZE_RADIUS + e.radius) continue;
     e.frozen = FREEZE_TIME;
-    enemies.hit(e, damage, 0, 0);
+    enemies.hit(e, damage, 0, 0, 'freeze');
+    hits++;
   }
-  return { id: 'freeze', x, z, radius: FREEZE_RADIUS, fromX: player.x, fromZ: player.z, points: [] };
+  return { id: 'freeze', x, z, radius: FREEZE_RADIUS, fromX: player.x, fromZ: player.z, points: [], hits, healed: 0 };
 }
 
 /** Régénération : rend une part des PV max au héros (jamais au-delà du maximum). Ne blesse personne. */
 function regen(player: Player): SpecialCast {
+  const before = player.hp;
   player.heal(player.stats.maxHp * REGEN_PART);
-  return { id: 'regen', x: player.x, z: player.z, radius: 2.5, fromX: player.x, fromZ: player.z, points: [] };
+  return { id: 'regen', x: player.x, z: player.z, radius: 2.5, fromX: player.x, fromZ: player.z, points: [], hits: 0, healed: player.hp - before };
 }
 
 /** Rayon dévastateur : un faisceau depuis le héros vers le point touché, qui blesse tout ce qu'il traverse. */
@@ -217,6 +232,7 @@ function beam(player: Player, enemies: Enemies, x: number, z: number): SpecialCa
   const { dx, dz } = directionTo(player, x, z);
   const damage = player.stats.damage * BEAM_DAMAGE;
   const near = enemies.nearby(player.x + dx * (BEAM_LENGTH / 2), player.z + dz * (BEAM_LENGTH / 2), BEAM_LENGTH / 2 + BEAM_HALF_WIDTH);
+  let hits = 0;
   for (let k = 0; k < near; k++) {
     const e = enemies.list[enemies.nearIds[k]];
     if (e.hp <= 0) continue;
@@ -226,10 +242,11 @@ function beam(player: Player, enemies: Enemies, x: number, z: number): SpecialCa
     const along = rx * dx + rz * dz;
     const aside = Math.abs(rx * dz - rz * dx);
     if (along < -e.radius || along > BEAM_LENGTH + e.radius || aside > BEAM_HALF_WIDTH + e.radius) continue;
-    enemies.hit(e, damage, dx, dz);
+    enemies.hit(e, damage, dx, dz, 'beam');
+    hits++;
   }
   const end = { x: player.x + dx * BEAM_LENGTH, z: player.z + dz * BEAM_LENGTH };
-  return { id: 'beam', x, z, radius: BEAM_HALF_WIDTH, fromX: player.x, fromZ: player.z, points: [end] };
+  return { id: 'beam', x, z, radius: BEAM_HALF_WIDTH, fromX: player.x, fromZ: player.z, points: [end], hits, healed: 0 };
 }
 
 /** Déclenche le pouvoir au point (x, z) (ignoré par la Régénération) et dit ce qui s'est passé. */
@@ -247,7 +264,7 @@ export function castSpecialEffect(def: SpecialDef, player: Player, enemies: Enem
       const fromX = player.x;
       const fromZ = player.z;
       const end = dash.start(player, x, z);
-      return { id: 'dash', x, z, radius: DASH_HALF_WIDTH, fromX, fromZ, points: [end] };
+      return { id: 'dash', x, z, radius: DASH_HALF_WIDTH, fromX, fromZ, points: [end], hits: 0, healed: 0 };
     }
     default:
       return blast(player, enemies, x, z);

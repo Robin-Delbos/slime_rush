@@ -209,6 +209,20 @@ export function openChests(save: SaveData, count: number, rng: Rng, prices: Ches
   return rewards;
 }
 
+/**
+ * Ouvre `count` coffres offerts (défis) : aucun prix, aucune offre, un nombre quelconque. Le contenu se tire et se range
+ * l'un après l'autre, comme à la boutique (un objet déjà obtenu ne ressort pas). Renvoie les contenus ; rien si `count` n'est pas positif.
+ */
+export function openFreeChests(save: SaveData, count: number, rng: Rng, options: { rareFirst?: boolean } = {}): ChestReward[] {
+  const rewards: ChestReward[] = [];
+  for (let i = 0; i < count; i++) {
+    const reward = (options.rareFirst ? nextRareReward(save) : null) ?? rollChest(save, rng);
+    applyReward(save, reward);
+    rewards.push(reward);
+  }
+  return rewards;
+}
+
 /** Texte et pictogramme d'un contenu, pour l'affichage. `label` est l'annonce en gros sur la carte plein écran. */
 export function rewardView(reward: ChestReward): {
   icon: string;

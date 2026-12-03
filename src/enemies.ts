@@ -137,6 +137,8 @@ export interface Enemy {
   flash: number;
   /** Temps restant du gel (Gel) : un ennemi ordinaire est immobile et inoffensif, un boss agit à vitesse réduite. */
   frozen: number;
+  /** Dernière arme ou dernier pouvoir qui l'a touché (identifiant), pour les défis ; vide s'il n'a pas été touché par l'un d'eux. */
+  lastSource: string;
 }
 
 /** Vitesse d'un boss gelé : la moitié de la normale (déplacements et délais de ses attaques). */
@@ -531,8 +533,9 @@ export class Enemies {
     return best;
   }
 
-  /** Inflige des dégâts avec un léger recul dans la direction (dirX, dirZ). */
-  hit(e: Enemy, damage: number, dirX: number, dirZ: number): void {
+  /** Inflige des dégâts avec un léger recul dans la direction (dirX, dirZ). `source` : l'arme ou le pouvoir qui frappe (défis). */
+  hit(e: Enemy, damage: number, dirX: number, dirZ: number, source = ''): void {
+    if (source) e.lastSource = source;
     e.hp -= damage;
     e.flash = 0.1;
     const knock = 0.18 / e.radius;
@@ -585,6 +588,7 @@ export class Enemies {
       phase: random(),
       flash: 0,
       frozen: 0,
+      lastSource: '',
     };
     if (type.boss) {
       enemy.boss = {

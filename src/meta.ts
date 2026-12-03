@@ -1,4 +1,5 @@
 import { AMULETS, AMULET_MAX_LEVEL, amuletOf, applyAmulet } from './amulets';
+import { defaultChallengeSave, sanitizeChallengeSave, type ChallengeSave } from './challengeSave';
 import { CATEGORIES, COSMETICS, defaultOwned, defaultStyle, type CosmeticCategory, type CosmeticOwned, type CosmeticStyle } from './cosmetics';
 import type { EnemyMods } from './enemies';
 import { baseStats, type Stats } from './player';
@@ -38,6 +39,8 @@ export interface SaveData {
   muted: boolean;
   /** Musique de fond active (réglable depuis le menu pause, indépendamment des bruitages). */
   music: boolean;
+  /** Défis du jour, de la semaine et permanents (voir src/challenges.ts). */
+  challenges: ChallengeSave;
 }
 
 export interface StorageLike {
@@ -149,6 +152,7 @@ export function defaultSave(): SaveData {
     style: defaultStyle(),
     muted: false,
     music: true,
+    challenges: defaultChallengeSave(),
   };
 }
 
@@ -252,6 +256,7 @@ function sanitizeSave(raw: unknown): SaveData {
     }
   }
   if (typeof data.difficulty === 'string' && DIFFICULTIES.some((d) => d.id === data.difficulty)) save.difficulty = data.difficulty;
+  save.challenges = sanitizeChallengeSave(data.challenges);
   return save;
 }
 

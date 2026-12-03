@@ -149,6 +149,24 @@ Pendant l'ouverture en plein écran, la **musique des coffres** (Sol majeur, ent
 
 **🎒 Collection** (au menu) : trois onglets. *Héros* : on choisit (ou on achète) son personnage. *Apparences* : couleurs des projectiles, traînées et poussière trouvées dans les coffres. *Amulettes* : on équipe l'amulette de la prochaine partie (et son niveau, selon le nombre d'exemplaires). Amulettes : Œil de sage (XP), Cœur de pierre (PV), Bourse sans fond (pièces), Plume de vent (vitesse), Croc de loup (dégâts), Pierre tourbillon (portée de ramassage).
 
+## Défis
+
+Le bouton **Défis** du menu ouvre l'écran des défis, qui poussent à essayer toutes les armes et tous les pouvoirs. Chaque défi a un titre, une consigne, une **barre de progression** et une récompense (pièces, coffres, ou les deux). Quatre familles, dans trois onglets :
+
+| Famille | Combien | Renouvellement | Récompense |
+|---|---|---|---|
+| **Quotidiens** | 3 : une arme, un pouvoir, un défi « ouvert » | chaque jour à **minuit, heure de Paris** | 200 à 400 pièces |
+| **Hebdomadaires** | 3 : une arme, un boss, un cumul | chaque **lundi à minuit, heure de Paris** | 1 000 à 1 500 pièces, ou un coffre (jusqu'à un coffre et 1 000 pièces) |
+| **Permanents** | 24 séries de 3 paliers (le suivant apparaît quand le précédent est récupéré) | jamais | pièces, coffres, ou les deux selon la série (profils P, M, C : voir `specs/030-feat-defis.md`, annexe 12) |
+| **Cachés** | 3, seulement une fois atteints (ils n'apparaissent pas avant, et sont déduits des badges du niveau 100) | jamais | 3, 8 et 20 coffres |
+
+- **Chronomètre** : à côté des quotidiens et des hebdomadaires, un compte à rebours (« Nouveaux défis dans 5 h 12 min », « 4 j 10 h ») jusqu'au prochain minuit français ; il avance en direct et la liste se renouvelle d'elle-même. Le jour et la semaine se calculent à l'heure de Paris (`Intl`, heures d'été et d'hiver comprises), quel que soit le fuseau de l'appareil, d'après l'horloge de l'appareil (sans serveur on ne peut pas empêcher de la changer ; seule la date qui recule est ignorée).
+- **Tirage** : les défis du jour et de la semaine sont tirés d'après la date (même jour, mêmes défis), **mémorisés** dans la sauvegarde (acheter une arme en cours de journée ne les change pas), et ne visent **jamais** une arme ou un pouvoir non possédé. Les permanents peuvent en viser un (cadenas : « À gagner dans les coffres »).
+- **Défis « ouverts »** : sans arme ni pouvoir imposé, mais bien plus faciles avec le bon équipement (par exemple « Tuez 2 boss en moins de 30 s » avec le Rayon dévastateur). Aucun conseil n'est écrit dans la consigne.
+- **Comptage** : une partie compte quand elle se termine ou qu'on la quitte ; une partie du mode dev ne compte pas. **Exception** : les défis « jouer N parties jusqu'à la défaite » (hebdomadaire et série « Habitué ») n'avancent qu'à la mort du héros, ni à l'abandon depuis la pause, ni d'avance pendant la partie. Un ennemi est attribué à la dernière arme ou au dernier pouvoir qui l'a touché. « Tuez N ennemis avec… », « Tenez N minutes au total avec… » : cumulé sur la période ; « en une partie », « Atteignez le niveau N » : le meilleur d'une partie.
+- **Récupérer** : à la main, dans l'écran. Le bouton Défis et chaque onglet portent le **nombre** de récompenses qui attendent (« 99+ » au-delà). L'or du joueur est en haut à droite (il monte après une récupération) ; sous les onglets, « **Tout récupérer** » ne prend que **l'onglet affiché** (à partir de deux récompenses). Chaque permanent porte son palier dans son titre (**I**, **II**, **III**). **Récupérer ouvre directement le ou les coffres** (même plein écran que la boutique, mais gratuit, et sans « Encore » ni moyen de passer l'ouverture). Une récompense du jour ou de la semaine **non récupérée avant le renouvellement est perdue** ; les permanents et les défis cachés n'expirent pas.
+- **Notification** : une petite pastille en haut de l'écran annonce un défi réussi en partie (sans bloquer le jeu ; elle s'efface le temps d'une annonce de boss) ; le bilan de fin de partie dit combien de défis ont été réussis. Depuis la pause, le bouton **Défis** montre les quotidiens et les hebdomadaires en lecture seule, avec la progression de la partie en cours.
+
 ## Progression entre les parties
 
 - **Or** : pièces ramassées + 1 pièce par tranche de 10 secondes de survie, multipliées selon la difficulté, versées à la fin de la partie.
@@ -192,7 +210,7 @@ Ajouter `?debug` à l'adresse du jeu l'active, dans la version publiée comme so
 
 Pour mesurer avant et après une modification : jouer une partie avancée (beaucoup d'ennemis) et noter ces valeurs. Les raccourcis ci-dessous aident à y arriver vite.
 
-**Raccourcis dans la console** (`F12` sur PC) via `window.__game` : `state()` (état complet de la partie, dont `quality` : cadence, résolution, profil mobile ou PC), `setTime(secondes)` (avancer le temps de survie), `spawn(nombre, distance)` (faire apparaître des ennemis), `bringBosses(distance)` et `killBosses()`, `levelUp()` et `maxUpgrades()`, `fillSpecial()`, `legend()`, `kill()` (tuer le héros), `addGold(montant)` et `chestRandom([tirages])` (truquer le hasard des coffres). Ils servent aussi aux tests de bout en bout.
+**Raccourcis dans la console** (`F12` sur PC) via `window.__game` : `state()` (état complet de la partie, dont `quality` : cadence, résolution, profil mobile ou PC), `setTime(secondes)` (avancer le temps de survie), `spawn(nombre, distance)` (faire apparaître des ennemis), `bringBosses(distance)` et `killBosses()`, `levelUp()` et `maxUpgrades()`, `fillSpecial()`, `legend()`, `kill()` (tuer le héros), `addGold(montant)` et `chestRandom([tirages])` (truquer le hasard des coffres). Défis : `setNow(ms)` (impose l'heure, qui avance ensuite en temps réel), `challenges()` (les défis affichés), `liveBoost({...})` (ajoute des mesures à la partie en cours pour réussir des défis), `applyReport({...})` (applique une partie fictive) et `fastAnimations()` (raccourcit les minuteries de l'ouverture des coffres et de la notification ; `fastAnimations(false)` revient au rythme réel). Ils servent aussi aux tests de bout en bout.
 
 Pour profiler un vrai téléphone Android depuis le PC : activer le débogage USB, brancher le téléphone, ouvrir `chrome://inspect` dans Chrome sur le PC, puis inspecter la page du jeu (console, onglet Performance).
 
@@ -202,13 +220,16 @@ Pour profiler un vrai téléphone Android depuis le PC : activer le débogage US
 |---|---|---|
 | `npm test` | Tests unitaires de la logique de jeu (sans navigateur) | ~5 s |
 | `npm run test:watch` | Les mêmes, relancés à chaque modification | continu |
-| `npm run test:e2e` | Compile le jeu puis le joue dans Chrome sans fenêtre, en format PC et mobile | ~2 min |
-| `npm run test:e2e:mobile` | Joue au doigt sur quatre tailles de téléphone, à la verticale puis à l'horizontale, et fait pivoter l'appareil en pleine partie | ~1 min |
-| `npm run test:e2e:texts` | Sur de petits écrans (320, 360 px, paysage) : aucun texte ne dépasse de son cadre ni de l'écran (armes, héros, amulettes, niveaux, coffres, pause, fin de partie), même avec de très grands nombres ; le cœur de la barre de vie ne recouvre pas les PV ; les cases d'armes et les quatre difficultés sont alignées | ~3 min |
-| `npm run test:e2e:fit` | Six téléphones à l'horizontale (de 320 à 412 px de haut, du plus petit au plus grand) : le menu principal (armes et pouvoirs à l'essai, ceux des coffres compris, lien d'installation affiché), l'onglet Coffres de la boutique, l'onglet Héros de la collection (avec un héros à acheter regardé), la pause, le choix de niveau et la fin de partie tiennent dans l'écran **sans barre de défilement** | ~1 min |
+| `npm run test:e2e` | Compile le jeu puis joue **tous** les scénarios dans Chrome sans fenêtre | ~10 min |
+| `npm run test:e2e:mobile` | Joue au doigt sur trois tailles de téléphone (une seule à la verticale), à la verticale puis à l'horizontale, et fait pivoter l'appareil en pleine partie | ~2 min 40 |
+| `npm run test:e2e:texts` | Sur de petits écrans (320 px et paysage) : aucun texte ne dépasse de son cadre ni de l'écran (armes, héros, amulettes, niveaux, coffres, pause, fin de partie), même avec de très grands nombres ; le cœur de la barre de vie ne recouvre pas les PV ; les cases d'armes et les quatre difficultés sont alignées | ~40 s |
+| `npm run test:e2e:fit` | Six téléphones à l'horizontale (de 320 à 412 px de haut, du plus petit au plus grand) : le menu principal (armes et pouvoirs à l'essai, ceux des coffres compris, lien d'installation affiché), l'onglet Coffres de la boutique, l'onglet Héros de la collection (avec un héros à acheter regardé), la pause, le choix de niveau et la fin de partie tiennent dans l'écran **sans barre de défilement** | ~2 min 20 |
+| `npm run test:e2e:challenges` | Écran des défis sur sept tailles d'écran (parcours complet sur 568×320 ; mise en page seulement sur cinq autres téléphones à l'horizontale et sur 320 px en portrait) : trois onglets, barres de progression, chronomètres (minuit français, en direct, renouvellement de la liste), récupération des pièces et ouverture directe des coffres (jusqu'au récapitulatif), défis cachés absents puis présents, notification en partie (pas de chevauchement du HUD ni de l'annonce de boss), vue de la pause, bilan ; sans défiler sur téléphone à l'horizontale pour le menu, les quotidiens, les hebdomadaires, la pause et la fin de partie | ~1 min 40 |
 | `npm run test:e2e:decor` | Décor du sol : mesure les appels de dessin et les triangles (PC et téléphone émulé) et vérifie qu'ils restent dans le budget (au plus +12 appels et +30 000 triangles par rapport à l'ancien décor, mesuré à 59 / 68 000) ; captures du menu et de la partie (`--label=avant` pour une référence) ; une carte différente à chaque partie, `?seed=`, aucune fuite de géométries ni de textures, remplacement de la carte en moins de 400 ms processeur ×4 | ~1 min |
 | `npm run test:e2e:platforms` | Émule deux iPhone (dont un ancien, sans `AudioContext`) et deux Android : icônes dessinées identiques (pièce jaune, aucun emoji laissé au système, aucun jeton écrit à l'écran), musique qui démarre au premier geste, partie au doigt, boss, coffre. Aussi l'installation (manifeste, icônes servies, service worker actif, lien « Installer l'application » : Android avec une fausse proposition de Chrome, iPhone avec son explication) et le plein écran et l'horizontal : Android verrouille l'horizontal en plein écran et le libère en sortant, iPhone affiche l'invitation à tourner et met la partie en pause (les API sont remplacées par des témoins, Chrome sans fenêtre ne passe pas vraiment en plein écran). Chrome fait tourner le tout : ce n'est pas un essai sur un vrai iPhone | ~1 min |
-| `npm run test:all` | Types + tests unitaires + test de bout en bout | ~2 min |
+| `npm run test:all` | Types + tests unitaires + tous les tests de bout en bout | ~10 min |
+
+**Ne lancer que ce qui sert** : après `npx vite build`, `node tests/e2e/run.mjs --only=fit,challenges --size=iphone-se-paysage` joue les scénarios demandés (`desktop`, `orientation`, `weapons`, `trident`, `specials`, `fit`, `texts`, `challenges`, `platforms`, et `decor` sur demande) sur les tailles demandées ; un nom inconnu est une erreur, et la durée de chaque scénario s'affiche à la fin.
 
 À lancer avant de valider une modification : `npm test` pendant le développement, `npm run test:all` avant de considérer une fonctionnalité terminée.
 
@@ -250,6 +271,9 @@ Réglage à faire une seule fois sur GitHub : *Settings → Pages → Source : G
 | `src/weapons.ts` | Comportement des armes (projectiles, aura, mines) |
 | `src/weaponData.ts` | Catalogue des armes : niveaux et valeurs, sans rendu |
 | `src/specialData.ts`, `src/specials.ts` | Pouvoirs spéciaux : catalogue (prix, jauge, visée, couleur, icônes dessinées) et effets de simulation (zone, chaîne, gel, soin, ruée, faisceau), sans rendu |
+| `src/challenges.ts` | Défis, sans affichage : catalogue (quotidiens, hebdomadaires, 24 séries permanentes, 3 défis cachés), tirage d'après la date à Paris, progression, récupération (pièces et coffres offerts) |
+| `src/challengeSave.ts`, `src/paris.ts`, `src/runstats.ts` | Sauvegarde des défis et son nettoyage ; jour, semaine et temps restant à l'heure de Paris ; mesures d'une partie (ennemis tués par arme ou pouvoir, double boss, lancers...) |
+| `src/challengesui.ts` | Écran des défis, vue de la pause, chronomètres et notification de réussite |
 | `src/pickups.ts` | Gemmes d'XP et pièces |
 | `src/upgrades.ts` | Cartes de montée de niveau : bonus passifs et niveaux d'armes |
 | `src/meta.ts` | Sauvegarde, boutique, armes à débloquer, apparences, difficultés |
@@ -292,6 +316,7 @@ Réglage à faire une seule fois sur GitHub : *Settings → Pages → Source : G
 - **Boss** : un type avec `boss: true` dans `DEFS` (`src/enemies.ts`) ; la cadence et le plafond sont dans `src/run.ts` (`BOSS_INTERVAL`, `MAX_BOSSES`).
 - **Amélioration permanente** : une entrée dans `SHOP_ITEMS` (`src/meta.ts`).
 - **Héros** : une entrée dans `CHARACTERS` (`src/meta.ts`) et son modèle dans `public/models/`. Le modèle doit contenir des animations nommées `Idle`, `Run` (ou `Running`) et `Death`. Les modèles doivent avoir le même style que les autres (personnages cartoon, grosse tête). Pour l'alléger et retirer l'arme tenue en main, utiliser `tools/slim-glb.cjs` (usage en tête du fichier). Chaque nouveau héros coûte un peu plus cher que le précédent ; avec `chest: true` (et `cost: 0`), il ne s'achète pas et sort des coffres (`CHEST_ODDS.character` dans `src/chests.ts`).
+- **Défi** : un modèle dans `DAILY_TEMPLATES` ou `WEEKLY_TEMPLATES`, ou une série dans `buildSeries` (`src/challenges.ts` : mesure, cible, récompense, texte) ; une nouvelle mesure se compte dans `RunStats` (`src/runstats.ts`) et se lit dans `makeReport`.
 - **Ennemi** : une entrée dans `DEFS` (`src/enemies.ts`), et son modèle dans `ENEMY_MODELS` (`src/assets.ts`).
 
 ### Comment des centaines d'ennemis animés restent fluides

@@ -277,7 +277,7 @@ export class Weapons {
         if (e.hp <= 0 || s.hit.has(e)) continue;
         const reach = e.radius + s.radius;
         if ((e.x - s.x) ** 2 + (e.z - s.z) ** 2 > reach * reach) continue;
-        enemies.hit(e, s.damage, s.vx / s.speed, s.vz / s.speed);
+        enemies.hit(e, s.damage, s.vx / s.speed, s.vz / s.speed, s.kind);
         s.hit.add(e);
         if (s.pierce-- <= 0) {
           dead = true;
@@ -311,7 +311,7 @@ export class Weapons {
       for (let k = 0; k < near; k++) {
         const e = enemies.list[enemies.nearIds[k]];
         if (e.hp <= 0 || Math.hypot(e.x - player.x, e.z - player.z) > w.area + e.radius) continue;
-        enemies.hit(e, player.stats.damage * w.damage, 0, 0);
+        enemies.hit(e, player.stats.damage * w.damage, 0, 0, 'aura');
         touched = true;
       }
       // Sans ennemi à portée, l'aura attend ; la pulsation suivante se déclenche dès qu'il en vient un.
@@ -378,7 +378,7 @@ export class Weapons {
         const dx = e.x - mine.x;
         const dz = e.z - mine.z;
         const d = Math.hypot(dx, dz) || 0.0001;
-        if (e.hp > 0 && d < mine.area + e.radius) enemies.hit(e, mine.damage, dx / d, dz / d);
+        if (e.hp > 0 && d < mine.area + e.radius) enemies.hit(e, mine.damage, dx / d, dz / d, 'mines');
       }
       this.onBlast?.(mine.x, mine.z, mine.area);
       this.mines[i] = this.mines[this.mines.length - 1];
