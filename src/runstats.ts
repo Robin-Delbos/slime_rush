@@ -10,6 +10,8 @@ export const DOUBLE_BOSS_WINDOW = 30;
 export const KILL_WINDOW = 120;
 /** « Être touché 10 fois au plus » : à la 11e blessure, le temps « sans être touché de trop » s'arrête. */
 export const HURT_LIMIT = 10;
+/** « Grand souffle » : ennemis qu'un seul lancer d'Explosion doit tuer. */
+export const BIG_BLAST_KILLS = 50;
 
 export class RunStats {
   kills = 0;
@@ -22,6 +24,8 @@ export class RunStats {
   castsBy: Record<string, number> = {};
   /** Meilleur nombre d'ennemis touchés par un seul lancer, par pouvoir. */
   maxHits: Record<string, number> = {};
+  /** Lancers d'Explosion qui ont tué au moins `BIG_BLAST_KILLS` ennemis. */
+  bigBlasts = 0;
   /** Ennemis gelés par le Gel (au total). */
   frozen = 0;
   /** PV réellement rendus par la Régénération. */
@@ -48,6 +52,7 @@ export class RunStats {
     this.casts = 0;
     this.castsBy = {};
     this.maxHits = {};
+    this.bigBlasts = 0;
     this.frozen = 0;
     this.healed = 0;
     this.doubleBoss = 0;
@@ -85,9 +90,13 @@ export class RunStats {
     }
   }
 
-  /** Un pouvoir vient d'être lancé : `hits` ennemis touchés (gelés pour le Gel), `healed` PV rendus. La Ruée compte ses touchés à son arrivée. */
-  noteCast(id: string, hits: number, healed: number): void {
+  /**
+   * Un pouvoir vient d'être lancé : `hits` ennemis touchés (gelés pour le Gel), `healed` PV rendus, `kills` ennemis tués sur
+   * le coup (Explosion). La Ruée compte ses touchés à son arrivée.
+   */
+  noteCast(id: string, hits: number, healed: number, kills = 0): void {
     this.casts++;
+    if (id === 'blast' && kills >= BIG_BLAST_KILLS) this.bigBlasts++;
     this.castsBy[id] = (this.castsBy[id] ?? 0) + 1;
     if (hits > (this.maxHits[id] ?? 0)) this.maxHits[id] = hits;
     if (id === 'freeze') this.frozen += hits;

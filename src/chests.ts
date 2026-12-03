@@ -223,6 +223,60 @@ export function openFreeChests(save: SaveData, count: number, rng: Rng, options:
   return rewards;
 }
 
+/** Jusqu'à ce nombre de coffres, le récapitulatif garde une tuile par coffre ; au-delà il regroupe. */
+export const RECAP_GROUP_ABOVE = 3;
+
+/** Une tuile du récapitulatif du butin. */
+export interface RecapItem {
+  /** Le contenu ; pour des pièces regroupées, le total. */
+  reward: ChestReward;
+  /** Nombre de coffres réunis sur cette tuile. */
+  count: number;
+  tier: ChestTier;
+  icon: string;
+  title: string;
+  label: string;
+}
+
+const TIER_ORDER: ChestTier[] = ['mythic', 'legendary', 'rare', 'common'];
+const TYPE_ORDER: ChestReward['type'][] = ['weapon', 'special', 'character', 'cosmetic', 'amulet', 'coins'];
+/** Mot court d'une tuile regroupée ; une apparence dit sa catégorie, car des noms reviennent de l'une à l'autre. */
+const SHORT_LABELS: Record<ChestReward['type'], string> = { weapon: 'Arme', special: 'Pouvoir', character: 'Héros', cosmetic: 'Apparence', amulet: 'Amulette', coins: 'Pièces' };
+const SHORT_CATEGORIES: Record<CosmeticCategory, string> = { projectile: 'Projectiles', trail: 'Traînées', dust: 'Poussière' };
+
+/**
+ * Les tuiles du récapitulatif. Au-delà de `RECAP_GROUP_ABOVE` coffres, les pièces sont totalisées sur une tuile, les contenus
+ * identiques (amulettes) réunis, et les plus rares passent en premier : même cent coffres tiennent sur l'écran.
+ */
+export function recapItems(rewards: ChestReward[]): RecapItem[] {
+  if (rewards.length <= RECAP_GROUP_ABOVE) {
+    return rewards.map((reward) => {
+      const { tier, icon, title, label } = rewardView(reward);
+      return { reward, count: 1, tier, icon, title, label };
+    });
+  }
+  const groups = new Map<string, RecapItem>();
+  for (const reward of rewards) {
+    const key = reward.type === 'coins' ? 'coins' : reward.type === 'cosmetic' ? `cosmetic:${reward.category}:${reward.id}` : `${reward.type}:${reward.id}`;
+    const view = rewardView(reward);
+    const label = reward.type === 'cosmetic' ? SHORT_CATEGORIES[reward.category] : SHORT_LABELS[reward.type];
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { reward, count: 1, tier: view.tier, icon: view.icon, title: view.title, label });
+      continue;
+    }
+    group.count++;
+    if (reward.type === 'coins' && group.reward.type === 'coins') {
+      group.reward = { type: 'coins', amount: group.reward.amount + reward.amount };
+      group.title = rewardView(group.reward).title;
+      // La rareté est celle du meilleur coffre : beaucoup de petits montants ne font pas un jackpot.
+      if (TIER_ORDER.indexOf(view.tier) < TIER_ORDER.indexOf(group.tier)) group.tier = view.tier;
+    }
+  }
+  const rank = (i: RecapItem): number => TIER_ORDER.indexOf(i.tier) * 10 + TYPE_ORDER.indexOf(i.reward.type);
+  return [...groups.values()].sort((a, b) => rank(a) - rank(b));
+}
+
 /** Texte et pictogramme d'un contenu, pour l'affichage. `label` est l'annonce en gros sur la carte plein écran. */
 export function rewardView(reward: ChestReward): {
   icon: string;

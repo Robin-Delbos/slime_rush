@@ -36,7 +36,8 @@ export type IconName =
   | 'magnet'
   | 'book'
   | 'leaf'
-  | 'palette';
+  | 'palette'
+  | 'secret';
 
 /** Cadre commun des icônes colorées : trait sombre arrondi. */
 const color = (inner: string): string =>
@@ -283,6 +284,16 @@ export const ICONS: Record<IconName, string> = {
       '<circle cx="30" cy="17" r="5.5" fill="#ffd23f"/>' +
       '<circle cx="45" cy="21" r="5.5" fill="#3b82f6"/>' +
       '<circle cx="17" cy="43" r="5" fill="#5ee07a"/>',
+  ),
+
+  /** Médaillon violet marqué d'un point d'interrogation (défis secrets). */
+  secret: color(
+    '<circle cx="32" cy="32" r="27" fill="#8b57c9"/>' +
+      '<circle cx="32" cy="32" r="21" fill="none" stroke="#c9a2ff" stroke-width="2"/>' +
+      '<path d="M23 24C23 13 42 13 42 24C42 32 32 31 32 39" fill="none" stroke-width="10"/>' +
+      '<path d="M23 24C23 13 42 13 42 24C42 32 32 31 32 39" fill="none" stroke="#fff6c8" stroke-width="5"/>' +
+      '<circle cx="32" cy="49" r="4" fill="#fff6c8"/>' +
+      '<path d="M11 25Q14 15 22 10" fill="none" stroke="#e8d8ff" stroke-width="3"/>',
   ),
 };
 

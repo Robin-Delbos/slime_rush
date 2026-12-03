@@ -9,8 +9,7 @@ import {
   claimableCount,
   dailyViews,
   fmt,
-  hiddenViews,
-  permanentViews,
+  permanentList,
   refreshPeriods,
   rewardLabel,
   weeklyViews,
@@ -195,12 +194,12 @@ export class ChallengesUi {
     this.render();
   }
 
-  private viewsOf(tab: ClaimTab): ChallengeView[] {
+  /** Les tuiles d'un onglet, dans l'ordre ; `null` : un défi secret pas encore accompli. */
+  private entriesOf(tab: ClaimTab): (ChallengeView | null)[] {
     const { save } = this.hooks;
     if (tab === 'daily') return dailyViews(save);
     if (tab === 'weekly') return weeklyViews(save);
-    // Les défis cachés atteints passent en tête ; les séries à récupérer avant les autres.
-    return [...hiddenViews(save), ...permanentViews(save)];
+    return permanentList(save);
   }
 
   private render(): void {
@@ -212,15 +211,29 @@ export class ChallengesUi {
       this.setBadge(button, 'alert', claimableCount(this.hooks.save, tab));
     }
     this.screen.dataset.tab = this.tab;
-    const views = this.viewsOf(this.tab);
-    // Les défis à récupérer d'abord, les récupérés tout en bas (le palier de série terminée ne gêne pas).
-    const rank = (v: ChallengeView): number => (v.done && !v.claimed ? 0 : v.claimed ? 2 : 1);
-    const sorted = this.tab === 'permanent' ? [...views].sort((a, b) => rank(a) - rank(b)) : views;
-    this.list.replaceChildren(...sorted.map((view) => this.card(view, true)));
+    this.list.replaceChildren(...this.entriesOf(this.tab).map((view) => (view ? this.card(view, true) : this.secretSlot())));
     // Sa place reste réservée quand il ne sert pas : rien ne bouge d'un onglet à l'autre.
     this.claimAll.classList.toggle('invisible', claimableCount(this.hooks.save, this.tab) < 2);
     this.updateGold(true);
     this.updateTimers();
+  }
+
+  /** La tuile d'un défi secret pas encore accompli : elles sont toutes identiques et ne disent rien du défi. */
+  private secretSlot(): HTMLElement {
+    const box = make('div', 'challenge secret secret-slot');
+    const body = make('div', 'challenge-body');
+    body.append(make('strong', 'challenge-title', 'Défi secret'), make('span', 'challenge-text', 'Un défi secret reste à accomplir.'));
+    const head = make('div', 'challenge-head');
+    head.append(iconNode('challenge-icon', '{secret}'), body);
+    box.append(head);
+    return box;
+  }
+
+  /** La mention « Secret » d'un défi secret accompli. */
+  private secretMark(): HTMLElement {
+    const mark = make('span', 'challenge-secret');
+    mark.append(iconNode('challenge-secret-icon', '{secret}'), make('span', '', 'Secret'));
+    return mark;
   }
 
   /** Une carte de défi : icône, titre, consigne, barre de progression, récompense et bouton Récupérer. */
@@ -242,6 +255,10 @@ export class ChallengesUi {
     bar.setAttribute('aria-valuemax', String(view.target));
     bar.setAttribute('aria-valuenow', String(Math.min(view.progress, view.target)));
     body.append(name, text, bar);
+    if (view.family === 'hidden') {
+      box.classList.add('secret');
+      body.prepend(this.secretMark());
+    }
     const side = make('div', 'challenge-side');
     side.append(make('span', 'challenge-reward', rewardLabel(view.reward)));
     if (view.claimed) {

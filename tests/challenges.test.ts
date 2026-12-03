@@ -14,8 +14,10 @@ import {
   dailyViews,
   hiddenViews,
   liveCompleted,
+  permanentList,
   permanentViews,
   refreshPeriods,
+  secretsLeft,
   weeklyViews,
   type ChallengeView,
   type RunReport,
@@ -50,6 +52,7 @@ function report(over: Partial<RunReport> = {}): RunReport {
     healed: 0,
     doubleBoss: 0,
     bestWindow: 0,
+    bigBlasts: 0,
     customStart: false,
     died: true,
     ...over,
@@ -82,8 +85,8 @@ describe('catalogue', () => {
   it('chaque modèle a un identifiant unique, un texte, une cible et une récompense', () => {
     const ids = [...DAILY_TEMPLATES, ...WEEKLY_TEMPLATES].map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(DAILY_TEMPLATES.length).toBe(16);
-    expect(WEEKLY_TEMPLATES.length).toBe(9);
+    expect(DAILY_TEMPLATES.length).toBe(17);
+    expect(WEEKLY_TEMPLATES.length).toBe(10);
     const save = withLists([]);
     // Un défi de chaque modèle, pour tous les sujets possibles, se décrit correctement.
     refreshPeriods(save, T0);
@@ -102,8 +105,8 @@ describe('catalogue', () => {
     }
   });
 
-  it('24 séries permanentes de 3 paliers, 3 défis cachés', () => {
-    expect(PERMANENT_SERIES.length).toBe(24);
+  it('25 séries permanentes de 3 paliers, 3 défis cachés', () => {
+    expect(PERMANENT_SERIES.length).toBe(25);
     for (const s of PERMANENT_SERIES) expect(s.tiers.length).toBe(3);
     expect(HIDDEN_CHALLENGES.length).toBe(3);
   });
@@ -114,7 +117,7 @@ describe('catalogue', () => {
     expect(series('p-master:rifle').profile).toBe('M');
     expect(series('p-hold:rifle').profile).toBe('C');
     expect(series('p-kills').profile).toBe('P');
-    expect(permanentViews(save).length).toBe(24);
+    expect(permanentViews(save).length).toBe(25);
     const view = find(permanentViews(save), 'p-kills#0');
     expect(view.reward).toEqual({ coins: 500 });
     expect(view.target).toBe(5000);
@@ -550,6 +553,131 @@ describe('défis cachés (niveau 100)', () => {
     addLegend(save, 'rifle', 'hard');
     const got = claimAllChallenges(save, makeRng(1));
     expect(got.rewards.length).toBe(3);
+  });
+
+  it('annoncés sans détail : autant de tuiles secrètes que de défis secrets non accomplis (spec 036)', () => {
+    const save = defaultSave();
+    expect(secretsLeft(save)).toBe(3);
+    addLegend(save, 'rifle', 'easy');
+    expect(secretsLeft(save)).toBe(2);
+    for (const d of DIFFICULTIES) addLegend(save, 'rifle', d.id);
+    expect(secretsLeft(save)).toBe(1);
+    for (const w of WEAPONS) for (const d of DIFFICULTIES) addLegend(save, w.id, d.id);
+    expect(secretsLeft(save)).toBe(0);
+  });
+
+  it('ordre des permanents : à récupérer, en cours, secrets en cours, récupérés, secrets récupérés (spec 037)', () => {
+    const save = defaultSave();
+    refreshPeriods(save, T0);
+    /** Le rang de chaque tuile : `null` est une tuile secrète. */
+    const ranks = () => permanentList(save).map((v) => (v === null ? 2 : v.claimed ? (v.family === 'hidden' ? 4 : 3) : v.done ? 0 : 1));
+    const ordered = () => expect(ranks()).toEqual([...ranks()].sort((a, b) => a - b));
+
+    // Au départ : les 25 séries en cours, puis les trois tuiles secrètes tout en bas.
+    expect(ranks()).toEqual([...Array<number>(25).fill(1), 2, 2, 2]);
+
+    // Une série terminée et récupérée, un permanent et un défi secret à récupérer.
+    save.challenges.global.progress['p-kills'] = 200000;
+    for (let tier = 0; tier < 3; tier++) claimChallenge(save, `p-kills#${tier}`, makeRng(1));
+    save.challenges.global.progress['p-coins'] = 4000;
+    addLegend(save, 'rifle', 'easy');
+    ordered();
+    expect(permanentList(save).slice(0, 2).map((v) => v?.id)).toEqual(['h-first', 'p-coins#0']);
+    expect(ranks().filter((r) => r === 2).length).toBe(2);
+    expect(permanentList(save).at(-1)?.id).toBe('p-kills#2');
+
+    // Le défi secret récupéré passe à la toute fin, après les séries terminées.
+    claimChallenge(save, 'h-first', makeRng(2));
+    ordered();
+    expect(permanentList(save).at(-1)?.id).toBe('h-first');
+    expect(permanentList(save).length).toBe(28);
+  });
+
+  it('les tuiles secrètes ne comptent dans aucune pastille', () => {
+    const save = defaultSave();
+    refreshPeriods(save, T0);
+    expect(secretsLeft(save)).toBe(3);
+    expect(claimableCount(save)).toBe(0);
+    expect(claimableCount(save, 'permanent')).toBe(0);
+  });
+});
+
+describe('défi « Grand souffle » : 50 ennemis tués d\'une seule Explosion (spec 036)', () => {
+  const DAILY = 'ds-bigblast:blast';
+  const WEEKLY = 'wc-bigblast:blast';
+
+  it('quotidien : une fois, 400 pièces', () => {
+    const save = withLists([DAILY]);
+    const view = find(dailyViews(save), DAILY);
+    expect(view.text).toBe("Tuez 50 ennemis d'une seule Explosion");
+    expect(view.target).toBe(1);
+    expect(view.reward).toEqual({ coins: 400 });
+    expect(view.slot).toBe('special');
+    expect(periodic(applyReport(save, report({ casts: 5, killsBy: { blast: 400 } })))).toEqual([]);
+    expect(periodic(applyReport(save, report({ bigBlasts: 1 }))).map((v) => v.id)).toEqual([DAILY]);
+  });
+
+  it('hebdomadaire : cinq fois, cumulées d\'une partie à l\'autre, 1 coffre', () => {
+    const save = withLists([], [WEEKLY]);
+    applyReport(save, report({ bigBlasts: 2 }));
+    expect(find(weeklyViews(save), WEEKLY).progress).toBe(2);
+    expect(find(weeklyViews(save), WEEKLY).done).toBe(false);
+    applyReport(save, report({ bigBlasts: 3 }));
+    const view = find(weeklyViews(save), WEEKLY);
+    expect(view.text).toBe("Tuez 50 ennemis d'une seule Explosion, 5 fois");
+    expect(view.target).toBe(5);
+    expect(view.done).toBe(true);
+    expect(view.reward).toEqual({ chests: 1 });
+    expect(view.slot).toBe('cumul');
+  });
+
+  it('permanent : paliers 1, 5 et 25 fois, jamais verrouillé', () => {
+    const save = defaultSave();
+    const view = () => permanentViews(save).find((v) => v.id.startsWith('p-bigblast#'))!;
+    expect(view().title).toBe('Grand souffle I');
+    expect(view().target).toBe(1);
+    expect(view().reward).toEqual({ coins: 500 });
+    expect(view().locked).toBeUndefined();
+    applyReport(save, report({ bigBlasts: 1 }));
+    claimChallenge(save, view().id, makeRng(1));
+    expect(view().target).toBe(5);
+    expect(view().reward).toEqual({ chests: 1 });
+    applyReport(save, report({ bigBlasts: 4 }));
+    claimChallenge(save, view().id, makeRng(1));
+    expect(view().target).toBe(25);
+    expect(view().reward).toEqual({ chests: 1, coins: 2000 });
+    expect(view().text).toBe("Tuez 50 ennemis d'une seule Explosion, 25 fois");
+    expect(view().progress).toBe(5);
+  });
+
+  it('entre dans le tirage du jour et de la semaine ; les listes déjà tirées ne changent pas', () => {
+    const daily = new Set<string>();
+    const weekly = new Set<string>();
+    for (let i = 0; i < 300; i++) {
+      const save = defaultSave();
+      refreshPeriods(save, T0 + i * DAY);
+      for (const v of dailyViews(save)) daily.add(v.id);
+      for (const v of weeklyViews(save)) weekly.add(v.id);
+    }
+    expect(daily.has(DAILY)).toBe(true);
+    expect(weekly.has(WEEKLY)).toBe(true);
+
+    const save = withLists(['do-boss', 'do-kills', 'do-coins'], ['wb-boss']);
+    refreshPeriods(save, T0 + 3600_000);
+    expect(save.challenges.daily.ids).toEqual(['do-boss', 'do-kills', 'do-coins']);
+    expect(save.challenges.weekly.ids).toEqual(['wb-boss']);
+  });
+
+  it('une partie du mode dev ne compte pas', () => {
+    const save = withLists([DAILY]);
+    applyReport(save, report({ bigBlasts: 3, customStart: true }));
+    expect(find(dailyViews(save), DAILY).progress).toBe(0);
+  });
+
+  it('la partie rapporte ses exploits', () => {
+    const run = makeRun();
+    run.stats.noteCast('blast', 55, 0, 55);
+    expect(makeReport(run, { weapon: 'rifle', difficulty: 'normal' }).bigBlasts).toBe(1);
   });
 });
 

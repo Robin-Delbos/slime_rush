@@ -4468,6 +4468,8 @@ button.version {
 
   #challenges-list .challenge-side {
     flex-direction: row;
+    /* Une longue récompense (« 1 coffre + 2 000 ») fait passer « Récupérer » à la ligne plutôt que de sortir de la carte. */
+    flex-wrap: wrap;
     justify-content: space-between;
     min-width: 0;
     font-size: 11px;
@@ -4646,5 +4648,242 @@ button.version {
     width: 13px;
     height: 13px;
     font-size: 8px;
+  }
+}
+
+/* ---------- Quitter la partie : bouton rouge et confirmation ---------- */
+
+.btn-danger {
+  background: linear-gradient(180deg, #ff7a6b, #e0343c);
+  box-shadow: 0 6px 0 #a01f2a;
+}
+
+.btn-danger:active {
+  box-shadow: 0 2px 0 #a01f2a;
+}
+
+#quit-confirm {
+  display: none;
+}
+
+#overlay-pause.confirming > :not(#quit-confirm) {
+  display: none;
+}
+
+/* La marge du bas remonte la confirmation : « Quitter » ne tombe pas à l'endroit de « Quitter la partie » (double toucher). */
+#overlay-pause.confirming #quit-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 36vh;
+}
+
+#quit-confirm h2,
+#quit-confirm p {
+  margin: 0;
+}
+
+.quit-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px;
+}
+
+.quit-buttons .btn {
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
+/* ---------- Défis secrets ---------- */
+
+.challenge.secret {
+  border: 2px dashed #c9a2ff;
+}
+
+.challenge.secret-slot {
+  background: rgba(122, 75, 181, 0.35);
+}
+
+.challenge-secret {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 1px 7px 1px 3px;
+  border-radius: 999px;
+  background: #6d3fa8;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.3;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.challenge-secret-icon,
+.challenge-secret-icon svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+/* ---------- Récapitulatif du butin après plus de trois coffres : tout tient sur l'écran, sans défiler ---------- */
+
+.reveal-recap-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.reveal-recap-count {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.reveal-recap.many {
+  max-width: 760px;
+  gap: 10px;
+}
+
+.reveal-recap.many .reveal-grid {
+  gap: 6px;
+}
+
+.reveal-recap.many .reveal-mini {
+  position: relative;
+  justify-content: center;
+  gap: 1px;
+  width: 92px;
+  padding: 4px 2px;
+  border-width: 2px;
+  border-radius: 12px;
+}
+
+/* La case de l'icône a la taille du dessin (les icônes à jeton se mesurent en `em`), pas la hauteur de la grande tuile. */
+.reveal-recap.many .reveal-mini-icon {
+  font-size: 32px;
+}
+
+.reveal-recap.many .reveal-mini-icon svg {
+  width: 32px;
+  height: 32px;
+}
+
+.reveal-recap.many .reveal-mini-title {
+  font-size: 11px;
+  line-height: 1.1;
+}
+
+.reveal-recap.many .reveal-mini-sub {
+  font-size: 9px;
+  line-height: 1.15;
+  letter-spacing: 0;
+}
+
+.reveal-mini-count {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  padding: 0 5px;
+  border: 1px solid #fff;
+  border-radius: 999px;
+  background: #2a2f55;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+/* Petit écran (téléphone) : tuiles plus étroites, sept par rangée à partir de 568 px de large. */
+@media (max-height: 480px), (max-width: 480px) {
+  .reveal-recap.many .reveal-mini {
+    width: 72px;
+  }
+
+  .reveal-recap.many .reveal-mini-icon {
+    font-size: 28px;
+  }
+
+  .reveal-recap.many .reveal-mini-icon svg {
+    width: 28px;
+    height: 28px;
+  }
+
+  .reveal-recap.many .reveal-mini-title {
+    font-size: 10px;
+  }
+
+  .reveal-recap.many .reveal-mini-sub {
+    font-size: 8px;
+  }
+
+  /* Très nombreuses tuiles : icônes réduites ; seule l'apparence garde son mot (sa catégorie), l'icône dit le reste. */
+  .reveal-recap.many.dense .reveal-grid {
+    gap: 4px;
+  }
+
+  .reveal-recap.many.dense .reveal-mini {
+    padding: 2px 1px;
+  }
+
+  .reveal-recap.many.dense .reveal-mini-icon {
+    font-size: 18px;
+  }
+
+  .reveal-recap.many.dense .reveal-mini-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .reveal-recap.many.dense .reveal-mini-title {
+    font-size: 9.5px;
+    line-height: 1.05;
+  }
+
+  .reveal-recap.many.dense .reveal-mini:not(.kind-cosmetic) .reveal-mini-sub {
+    display: none;
+  }
+}
+
+/* Très petit téléphone à la verticale : quatre tuiles serrées par rangée, pour que le pire cas tienne aussi. */
+@media (orientation: portrait) and (max-width: 360px) {
+  .reveal-recap.many.dense .reveal-mini {
+    width: 67px;
+  }
+}
+
+@media (max-height: 480px) {
+  #overlay-reveal.recap-many {
+    gap: 6px;
+    padding-top: calc(6px + env(safe-area-inset-top));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+
+  #overlay-reveal.recap-many #reveal-stage {
+    min-height: 0;
+  }
+
+  .reveal-recap.many {
+    gap: 6px;
+    max-width: 100%;
+  }
+
+  .reveal-recap.many .reveal-recap-title {
+    margin: 0;
+    font-size: 24px;
+    line-height: 1.05;
+  }
+
+  .reveal-recap.many .reveal-recap-count {
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  #overlay-reveal.recap-many #reveal-actions .btn {
+    padding-top: 5px;
+    padding-bottom: 5px;
+    font-size: 17px;
   }
 }

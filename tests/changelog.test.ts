@@ -58,7 +58,8 @@ describe('Journal des nouveautés', () => {
 
   it('dit les armes et pouvoirs des coffres « exclusifs », jamais « secrets »', () => {
     for (const release of CHANGELOG) {
-      for (const change of release.changes) expect(change.text, `${release.version} : ${change.text}`).not.toMatch(/secr[eè]t/i);
+      // Seuls les défis secrets (spec 036) portent ce mot.
+      for (const change of release.changes) expect(change.text.replace(/défis secrets?|« Secret »/gi, ''), `${release.version} : ${change.text}`).not.toMatch(/secr[eè]t/i);
     }
   });
 

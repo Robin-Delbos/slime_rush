@@ -276,7 +276,7 @@ export class Run {
     this.charge = 0;
     this.chargeLocked = true;
     const cast = castSpecialEffect(this.special, this.player, this.enemies, this.dash, x, z);
-    this.stats.noteCast(cast.id, cast.hits, cast.healed);
+    this.stats.noteCast(cast.id, cast.hits, cast.healed, cast.kills);
     this.events.onSpecial?.(cast);
     return true;
   }

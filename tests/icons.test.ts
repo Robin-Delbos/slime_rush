@@ -94,9 +94,9 @@ describe('Éclairs : Foudre en chaîne et Célérité', () => {
 });
 
 describe('Catalogue des icônes (src/icons.ts)', () => {
-  it('a les 29 icônes prévues, toutes dans le cadre commun', () => {
+  it('a les 30 icônes prévues, toutes dans le cadre commun', () => {
     const names = Object.keys(ICONS);
-    expect(names).toHaveLength(29);
+    expect(names).toHaveLength(30);
     for (const name of names) {
       const svg = ICONS[name as IconName];
       expect(svg.startsWith('<svg'), name).toBe(true);

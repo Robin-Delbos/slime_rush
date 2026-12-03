@@ -107,13 +107,14 @@ describe('sauvegarde des défis', () => {
     save.challenges.daily.ids = ['do-boss', 'do-kills', 'do-coins'];
     applyReport(save, {
       time: 100, level: 10, kills: 50, bossKills: 2, coins: 10, hurts: 0, calmTime: 100, weapon: 'rifle', special: 'blast', difficulty: 'normal',
-      killsBy: { rifle: 50 }, bossKillsBy: {}, casts: 0, maxHits: {}, frozen: 0, healed: 0, doubleBoss: 0, bestWindow: 50, customStart: false, died: true,
+      killsBy: { rifle: 50 }, bossKillsBy: {}, casts: 0, maxHits: {}, bigBlasts: 2, frozen: 0, healed: 0, doubleBoss: 0, bestWindow: 50, customStart: false, died: true,
     });
     const back = importSave(exportSave(save));
     expect(back).not.toBeNull();
     expect(back!.challenges.daily.ids).toEqual(['do-boss', 'do-kills', 'do-coins']);
     expect(back!.challenges.daily.progress['do-boss']).toBe(2);
     expect(back!.challenges.global.progress['p-kills']).toBe(50);
+    expect(back!.challenges.global.progress['p-bigblast']).toBe(2);
     expect(back!.challenges.daily.key).toBe(save.challenges.daily.key);
   });
 });

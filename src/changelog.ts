@@ -30,6 +30,17 @@ const f = (text: string): Change => ({ kind: 'fix', text });
 /** Du plus récent au plus ancien. */
 export const CHANGELOG: Release[] = [
   {
+    version: '0.13.0',
+    date: '2026-12-03',
+    changes: [
+      n('Défi « Grand souffle » : tuez 50 ennemis d’une seule Explosion (défis du jour, de la semaine et permanents).'),
+      n('Les défis secrets sont annoncés dans les défis permanents, et marqués « Secret » une fois accomplis.'),
+      c('La même lumière claire dans toutes les difficultés.'),
+      c('« Quitter la partie » est rouge et demande confirmation.'),
+      f('Le butin de nombreux coffres tient à l’écran sur téléphone : pièces totalisées et amulettes regroupées.'),
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-12-02',
     changes: [

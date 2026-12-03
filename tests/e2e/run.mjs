@@ -513,7 +513,7 @@ async function scenario(page, url, viewport) {
   await page.click('#btn-restart');
   await sleep(300);
   await page.click('#btn-pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   const quit = await page.game();
   check(quit.state === 'gameover' && (await page.visible('#overlay-gameover')), 'Quitter la partie affiche le bilan');
   check(quit.gold >= end.gold, 'quitter ne fait pas perdre d’or');
@@ -541,7 +541,7 @@ async function scenario(page, url, viewport) {
   await page.waitFor('la partie', `window.__game.state().state === 'playing'`);
   await page.eval('window.__game.blink(0.2)');
   await page.click('#btn-pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   await page.click('#btn-menu');
   await sleep(500);
   const beforeReload = await page.game();
@@ -615,7 +615,7 @@ async function scenario(page, url, viewport) {
     check(JSON.stringify((await page.game()).weapons) === JSON.stringify([weapon]), `la partie ne contient que l'arme ${weapon}`);
     await page.click('#overlay-levelup:not(.hidden) .card');
     await page.click('#btn-pause');
-    await page.click('#btn-quit');
+    await quitRun(page);
     await page.click('#btn-menu');
     check((await page.game()).state === 'menu', 'retour au menu après la partie de test');
   }
@@ -648,7 +648,7 @@ async function scenario(page, url, viewport) {
   check(!(await page.visible('#overlay-levelup')), 'plus aucune carte quand toutes les améliorations sont au maximum');
   check((await page.game()).state === 'playing', 'la partie continue sans interruption');
   await page.click('#btn-pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   await page.click('#btn-menu');
   check((await page.game()).state === 'menu', 'retour au menu après le test des boss');
   // --- Niveau 100 : mode Légende, puis badge sur l'arme utilisée ---
@@ -668,7 +668,7 @@ async function scenario(page, url, viewport) {
   check((await page.game()).state === 'playing', 'le héros survit à un coup mortel pendant le mode Légende');
   await shot('13-legende');
   await page.click('#btn-pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   await page.click('#btn-menu');
   await sleep(400);
   check(await page.eval(`!!document.querySelector('.weapon-card[data-id="${legendWeapon}"] .legend-badge')`), 'le badge apparaît à côté de l’arme utilisée');
@@ -697,6 +697,18 @@ const DEVICES = [
  * Téléphone ou tablette tenu à la verticale : l'invitation à tourner s'affiche par-dessus le jeu. Les tests qui jouent
  * à la verticale choisissent « Jouer quand même ». Renvoie vrai si l'invitation était là.
  */
+/** Quitte la partie depuis la pause : le bouton, puis sa confirmation. */
+async function quitRun(page) {
+  await page.click('#btn-quit');
+  await page.click('#btn-quit-confirm');
+}
+
+/** La même chose avec le doigt. */
+async function tapQuitRun(page) {
+  await page.tapElement('#btn-quit');
+  await page.tapElement('#btn-quit-confirm');
+}
+
 async function dismissRotateInvitation(page, label) {
   if (!(await page.visible('#overlay-rotate'))) return false;
   await page.tapElement('#btn-rotate-skip');
@@ -1182,7 +1194,7 @@ async function orientationScenario(page, url, device) {
   check(JSON.stringify((await page.game()).weapons) === '["mines"]', 'la partie ne contient que les Mines');
   await page.click('#overlay-levelup:not(.hidden) .card');
   await page.tapElement('#btn-pause');
-  await page.tapElement('#btn-quit');
+  await tapQuitRun(page);
   await page.tapElement('#btn-menu');
   check(page.problems.length === 0, `aucune erreur ni avertissement dans la console${page.problems.length ? ' :\n' + page.problems.join('\n') : ''}`);
 }
@@ -1358,7 +1370,7 @@ async function platformScenario(page, url, platform) {
   await page.waitFor('le retour à la musique de partie', 'window.__game.state().audio.track === "game"', 4000);
   await page.click('#overlay-levelup:not(.hidden) .card');
   await page.tapElement('#btn-pause');
-  await page.tapElement('#btn-quit');
+  await tapQuitRun(page);
   await page.tapElement('#btn-menu');
   await page.waitFor('la musique du menu', 'window.__game.state().audio.track === "menu"', 4000);
 
@@ -2027,7 +2039,7 @@ async function specialsScenario(page, url, viewport) {
   check((await page.game()).runSpecial === 'blast', 'jouer pendant l’aperçu d’un pouvoir des coffres lance le pouvoir choisi');
   await page.click('#overlay-levelup:not(.hidden) .card');
   await page.click('#btn-pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   await page.click('#btn-menu');
   await page.waitFor('le menu', `window.__game.state().state === 'menu'`, 5000);
   check(!(await page.eval(`!!document.querySelector('#overlay-start .previewing')`)), 'l’aperçu d’un pouvoir des coffres ne survit pas à une partie');
@@ -2063,7 +2075,7 @@ async function specialsScenario(page, url, viewport) {
   check(started.runSpecial === 'blast' && JSON.stringify(started.weapons) === '["rifle"]' && started.gold === 5000, 'jouer avec des aperçus ne lance que des éléments possédés (Explosion, carabine) et ne débite rien');
   await page.click('#overlay-levelup:not(.hidden) .card');
   await page.click('#btn-pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   await page.click('#btn-menu');
   await page.waitFor('le menu', `window.__game.state().state === 'menu'`, 5000);
   check(!(await page.eval(`!!document.querySelector('#overlay-start .previewing')`)) && !(await page.visible('#btn-buy-special')), 'les aperçus ne survivent pas à une partie');
@@ -2088,7 +2100,7 @@ async function specialsScenario(page, url, viewport) {
   const toMenu = async () => {
     await page.click('#overlay-levelup:not(.hidden) .card');
     await page.click('#btn-pause');
-    await page.click('#btn-quit');
+    await quitRun(page);
     await page.click('#btn-menu');
     await page.waitFor('le menu', `window.__game.state().state === 'menu'`, 5000);
   };
@@ -2676,7 +2688,7 @@ async function textScenario(page, url, size) {
   await page.click('#btn-pause');
   await sleep(300);
   await checkTexts(page, 'pause');
-  await page.click('#btn-quit');
+  await quitRun(page);
   await sleep(1800);
   await checkTexts(page, 'fin de partie');
   await checkEndVersion(page, 'fin de partie (textes)');
@@ -2762,10 +2774,91 @@ const CHALLENGE_SIZES = [
   { name: 'tres-petit', width: 320, height: 568 },
 ];
 
+/** Les contenus les plus variés possible : une tuile par objet exclusif, par apparence et par amulette, plus les pièces (28). */
+const WORST_LOOT = [
+  { type: 'weapon', id: 'mines' },
+  { type: 'special', id: 'dash' },
+  { type: 'special', id: 'beam' },
+  { type: 'character', id: 'pirate' },
+  { type: 'character', id: 'lis' },
+  ...['crimson', 'cyan', 'pink', 'lime', 'violet', 'rainbow'].map((id) => ({ type: 'cosmetic', category: 'projectile', id })),
+  ...['flame', 'ice', 'toxic', 'shadow', 'rainbow'].map((id) => ({ type: 'cosmetic', category: 'trail', id })),
+  ...['ash', 'leaves', 'gold', 'snow', 'rainbow'].map((id) => ({ type: 'cosmetic', category: 'dust', id })),
+  ...['sage', 'stone', 'purse', 'feather', 'fang', 'whirl'].flatMap((id) => [{ type: 'amulet', id }, { type: 'amulet', id }]),
+  ...Array.from({ length: 60 }, () => ({ type: 'coins', amount: 9990 })),
+];
+/** Vingt coffres, comme le dernier défi secret. */
+const TWENTY_LOOT = [...WORST_LOOT.slice(0, 8), ...WORST_LOOT.slice(21, 27), ...WORST_LOOT.slice(-6)];
+
+/** Le récapitulatif du butin montre tout dans l'écran : titre, toutes les tuiles et « Terminer », sans rien couper. */
+async function checkLoot(page, label, name, rewards, tiles) {
+  await page.eval(`window.__game.showLoot(${JSON.stringify(rewards)})`);
+  // L'arrivée du récapitulatif (un demi-seconde) est finie.
+  await sleep(750);
+  await page.screenshot(`defis-${label}-butin-${tiles}`);
+  const loot = await page.eval(`(() => {
+    const box = (e) => e.getBoundingClientRect();
+    const outside = (r) => r.width === 0 || r.left < -0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5;
+    const parts = [...document.querySelectorAll('#overlay-reveal .reveal-recap-title, #overlay-reveal .reveal-recap-count, #overlay-reveal .reveal-mini, #reveal-close')];
+    const minis = [...document.querySelectorAll('#overlay-reveal .reveal-mini')];
+    const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    const cut = minis.filter((m) => [...m.querySelectorAll('.reveal-mini-title, .reveal-mini-sub')].some((x) => { if (!x.offsetParent) return false; const range = document.createRange(); range.selectNodeContents(x); const r = range.getBoundingClientRect(), o = box(m); return r.left < o.left - 0.5 || r.right > o.right + 0.5 || r.top < o.top - 0.5 || r.bottom > o.bottom + 0.5 || x.scrollWidth > x.clientWidth + 1; })).map((m) => m.textContent);
+    // Chaque icône se voit, au-dessus de son nom (elle l'a recouvert : le dessin débordait d'une case vide).
+    const overIcon = minis.filter((m) => { const i = m.querySelector('.reveal-mini-icon svg').getBoundingClientRect(), n = box(m.querySelector('.reveal-mini-title')); return i.height < 14 || i.bottom > n.top + 1 || i.top < box(m).top - 0.5; }).map((m) => m.querySelector('.reveal-mini-title').textContent);
+    const covering = minis.some((a, i) => minis.slice(i + 1).some((b) => over(box(a), box(b)))) || ['.reveal-recap-head', '#reveal-close'].some((s) => minis.some((m) => over(box(document.querySelector('#overlay-reveal ' + s)), box(m))));
+    return { overIcon, tiles: minis.length, outside: parts.filter((e) => outside(box(e))).map((e) => e.className || e.id), cut, covering, again: !document.querySelector('#reveal-again').classList.contains('hidden'), bottom: Math.round(box(document.querySelector('#reveal-close')).bottom), top: Math.round(box(document.querySelector('#overlay-reveal .reveal-recap-title')).top), h: innerHeight };
+  })()`);
+  check(loot.tiles === tiles, `${label} : butin ${name} : ${tiles} tuiles (${loot.tiles})`);
+  check(loot.outside.length === 0, `${label} : butin ${name} : titre, tuiles et « Terminer » dans l’écran (titre à ${loot.top} px, bas du bouton à ${loot.bottom} px sur ${loot.h} ; dehors : ${loot.outside.slice(0, 4).join(', ')})`);
+  check(loot.cut.length === 0 && !loot.covering, `${label} : butin ${name} : aucun texte coupé ni recouvrement (${loot.cut.slice(0, 3).join(' ; ')}${loot.covering ? ' recouvrement' : ''})`);
+  check(loot.overIcon.length === 0, `${label} : butin ${name} : chaque icône se voit au-dessus de son nom (${loot.overIcon.slice(0, 4).join(', ')})`);
+  check(!loot.again, `${label} : butin ${name} : pas de bouton « Encore » après des coffres offerts`);
+  await checkTexts(page, `${label} : butin ${name}`);
+  await page.click('#reveal-close');
+}
+
+/** « Quitter la partie » (rouge) demande confirmation : rien ne quitte par un double toucher ; Échap, P et « Continuer » reviennent à la pause. */
+async function checkQuitConfirm(page, label, landscape) {
+  const quit = await page.eval(`(() => { const b = document.querySelector('#btn-quit'); const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, top: r.top, right: r.right, bottom: r.bottom, color: getComputedStyle(b).backgroundImage }; })()`);
+  check(quit.color.includes('224, 52, 60'), `${label} : « Quitter la partie » est rouge (${quit.color})`);
+  const asked = () => page.eval(`document.querySelector('#overlay-pause').classList.contains('confirming') && document.querySelector('#btn-quit-confirm').getBoundingClientRect().width > 0`);
+  // Deux touchers au même endroit.
+  for (let i = 0; i < 2; i++) await page.eval(`document.elementFromPoint(${quit.x}, ${quit.y})?.click()`);
+  check((await page.game()).state === 'paused', `${label} : deux touchers à l’endroit de « Quitter la partie » ne quittent pas`);
+  if (!(await asked())) await page.click('#btn-quit');
+  await sleep(150);
+  check(await asked(), `${label} : « Quitter la partie » demande confirmation sans terminer la partie`);
+  const place = await page.eval(`(() => { const r = document.querySelector('#btn-quit-confirm').getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, resume: document.querySelector('#btn-resume').getBoundingClientRect().width }; })()`);
+  const same = place.left < quit.right && quit.left < place.right && place.top < quit.bottom && quit.top < place.bottom;
+  check(!same && place.resume === 0, `${label} : « Quitter » n’est pas à l’endroit de « Quitter la partie » (${[place.left, place.top, place.right, place.bottom].map(Math.round)} contre ${[quit.left, quit.top, quit.right, quit.bottom].map(Math.round)})`);
+  for (const id of ['#btn-quit-cancel', '#btn-quit-confirm']) {
+    const reach = await page.reachable(id);
+    check(reach === 'ok', `${label} : confirmation : ${id} atteignable au doigt (${reach})`);
+  }
+  if (landscape) {
+    const info = await scrollInfo(page, '#overlay-pause');
+    check(!info.hasBar, `${label} : confirmation : tout tient sans défiler (contenu ${info.content} px pour ${info.visible} px visibles)`);
+  }
+  await checkTexts(page, `${label} : confirmation pour quitter`);
+  await page.screenshot(`defis-${label}-quitter`);
+  const back = async (how) => {
+    const state = (await page.game()).state;
+    check(state === 'paused' && !(await asked()) && (await page.eval(`document.querySelector('#btn-resume').getBoundingClientRect().width > 0`)), `${label} : ${how} revient à la pause, la partie reste arrêtée (${state})`);
+  };
+  await page.click('#btn-quit-cancel');
+  await back('« Continuer »');
+  for (const code of ['Escape', 'KeyP']) {
+    await page.click('#btn-quit');
+    await page.key(code, 60);
+    await sleep(150);
+    await back(code === 'Escape' ? 'Échap' : 'la touche P');
+  }
+}
+
 /** Mesures énormes : tous les défis du jour, de la semaine et le premier palier de beaucoup de séries sont réussis. */
 const HUGE_REPORT = JSON.stringify({
   time: 4000, level: 100, kills: 99999, bossKills: 99, coins: 99999, hurts: 0, calmTime: 4000, casts: 999, frozen: 9999, healed: 9999,
-  doubleBoss: 99, bestWindow: 9999,
+  doubleBoss: 99, bestWindow: 9999, bigBlasts: 99,
   killsBy: { rifle: 99999, aura: 99999, spear: 99999, mines: 99999, blast: 99999, chain: 99999, dash: 99999, beam: 99999 },
   bossKillsBy: { blast: 99, chain: 99, dash: 99, beam: 99 },
   maxHits: { blast: 99, chain: 99, dash: 99, beam: 99 },
@@ -2849,7 +2942,10 @@ async function challengesScenario(page, url, size) {
   await shot('3-hebdomadaires');
   await page.click('#tab-ch-permanent');
   const permanent = await page.eval(`(() => ({ count: document.querySelectorAll('#challenges-list .challenge').length, timerHidden: getComputedStyle(document.querySelector('#challenges-timer')).visibility === 'hidden', title: Math.round(document.querySelector('#overlay-challenges h2').getBoundingClientRect().top), tabs: Math.round(document.querySelector('#overlay-challenges .tabs').getBoundingClientRect().top) }))()`);
-  check(permanent.count === 24, `${label} : 24 défis permanents (une série chacun), ${permanent.count} affichés`);
+  check(permanent.count === 28, `${label} : 25 défis permanents (une série chacun) et 3 tuiles secrètes, ${permanent.count} tuiles affichées`);
+  const secrets = await page.eval(`[...document.querySelectorAll('#challenges-list .challenge')].slice(-3).map((c) => ({ slot: c.classList.contains('secret-slot'), text: c.textContent, details: !!c.querySelector('.challenge-bar, .challenge-reward, button'), icon: !!c.querySelector('.challenge-icon svg'), border: getComputedStyle(c).borderTopStyle }))`);
+  check(secrets.every((s) => s.slot && s.icon && s.border === 'dashed' && !s.details), `${label} : trois tuiles secrètes en bas des permanents, après les défis en cours, sans barre, récompense ni bouton`);
+  check(new Set(secrets.map((s) => s.text)).size === 1 && secrets[0].text === 'Défi secretUn défi secret reste à accomplir.', `${label} : les tuiles secrètes sont identiques et ne disent rien du défi (« ${secrets[0].text} »)`);
   check(permanent.timerHidden, `${label} : les permanents n’ont pas de chronomètre`);
   check(permanent.title === dayHeights.title && permanent.tabs === dayHeights.tabs && weekHeights.title === dayHeights.title && weekHeights.tabs === dayHeights.tabs, `${label} : le titre et les onglets ne bougent pas d’un onglet à l’autre`);
   const locked = await page.eval(`document.querySelectorAll('#challenges-list .challenge.locked').length`);
@@ -2918,8 +3014,8 @@ async function challengesScenario(page, url, size) {
   check(top.claimBelow && top.centered && !top.covers, `${label} : « Tout récupérer » est sous les onglets, centré, au-dessus des cartes (${top.where})`);
   const backgrounds = await page.eval(`[getComputedStyle(document.querySelector('#overlay-challenges')).backgroundColor, getComputedStyle(document.querySelector('#overlay-shop')).backgroundColor]`);
   check(backgrounds[0] === backgrounds[1], `${label} : le fond de l’écran des défis est celui de la Boutique (${backgrounds[0]})`);
-  const titles = await page.eval(`(() => { document.querySelector('#tab-ch-permanent').click(); const t = [...document.querySelectorAll('#challenges-list .challenge:not([data-id^="h-"]) .challenge-title')].map((e) => e.textContent); document.querySelector('#tab-ch-daily').click(); return t; })()`);
-  check(titles.length === 24 && titles.every((t) => / I{1,3}$/.test(t)), `${label} : chaque permanent porte son palier (« ${titles[0]} »)`);
+  const titles = await page.eval(`(() => { document.querySelector('#tab-ch-permanent').click(); const t = [...document.querySelectorAll('#challenges-list .challenge:not([data-id^="h-"]):not(.secret-slot) .challenge-title')].map((e) => e.textContent); document.querySelector('#tab-ch-daily').click(); return t; })()`);
+  check(titles.length === 25 && titles.every((t) => / I{1,3}$/.test(t)), `${label} : chaque permanent porte son palier (« ${titles[0]} »)`);
   await shot('5-reussis');
   if (landscape) {
     const info = await scrollInfo(page, '#overlay-challenges');
@@ -3022,7 +3118,17 @@ async function challengesScenario(page, url, size) {
     check(await page.eval(`document.querySelector('#btn-challenges').classList.contains('ready')`), `${label} : le défi caché réussi met la pastille sur le bouton Défis`);
     await page.click('#btn-challenges');
     await page.click('#tab-ch-permanent');
-    check(await page.eval(`document.querySelector('#challenges-list .challenge')?.dataset.id === 'h-first'`) || await page.eval(`!!document.querySelector('#challenges-list .challenge[data-id="h-first"]')`), `${label} : le défi caché est affiché parmi les permanents`);
+    const secret = () => page.eval(`(() => { const all = [...document.querySelectorAll('#challenges-list .challenge')]; const c = document.querySelector('#challenges-list .challenge[data-id="h-first"]'); const m = c?.querySelector('.challenge-secret'); const r = m?.getBoundingClientRect(); const ranks = all.map((x) => (x.classList.contains('secret-slot') ? 2 : x.classList.contains('claimed') ? (x.classList.contains('secret') ? 4 : 3) : x.classList.contains('done') ? 0 : 1)); return { slots: all.filter((x) => x.classList.contains('secret-slot')).length, mark: m?.textContent ?? '', seen: !!r && r.height >= 10 && !!m.querySelector('svg'), framed: !!c && getComputedStyle(c).borderTopStyle === 'dashed', ordered: ranks.every((r, i) => i === 0 || ranks[i - 1] <= r), first: all[0]?.dataset.id ?? '', last: all[all.length - 1]?.dataset.id ?? '' }; })()`);
+    const found = await secret();
+    check(found.mark === 'Secret' && found.seen && found.framed, `${label} : le défi secret accompli porte la mention « Secret », son icône et son cadre`);
+    check(found.slots === 2 && found.ordered && found.first === 'h-first', `${label} : le défi secret à récupérer est en tête, les deux tuiles secrètes restantes après les défis en cours (${found.slots}, premier « ${found.first} »)`);
+    await checkTexts(page, `${label} : défi secret accompli`);
+    await page.screenshot(`defis-${label}-secret`);
+    await page.click('#challenges-list .challenge[data-id="h-first"] .challenge-claim');
+    await finishReveal();
+    const claimed = await secret();
+    check(claimed.mark === 'Secret' && claimed.seen && claimed.slots === 2, `${label} : la mention « Secret » reste après la récupération`);
+    check(claimed.ordered && claimed.last === 'h-first', `${label} : le défi secret récupéré passe à la toute fin de la liste (dernier « ${claimed.last} »)`);
     await page.click('#btn-challenges-back');
   }
 
@@ -3035,8 +3141,9 @@ async function challengesScenario(page, url, size) {
     await sleep(700);
     await page.click('#btn-pause');
     await sleep(200);
-    await page.click('#btn-quit');
+    await quitRun(page);
     await page.waitFor('le bilan', `!document.querySelector('#overlay-gameover').classList.contains('hidden')`, 5000);
+    check(true, `${label} : « Quitter », une fois confirmé, termine la partie`);
     check((await runsOf()) === runsBefore, `${label} : quitter la partie depuis la pause ne fait pas avancer le nombre de parties jouées (${runsBefore})`);
     await page.click('#btn-menu');
   }
@@ -3108,6 +3215,7 @@ async function challengesScenario(page, url, size) {
   await shot('7-pause');
   await page.click('#btn-pause-challenges-back');
   check(!(await page.visible('#overlay-pause-challenges')) && (await page.visible('#overlay-pause')), `${label} : Retour ramène à la pause`);
+  await checkQuitConfirm(page, label, landscape);
   await page.click('#btn-resume');
   check(!(await page.visible('#overlay-pause')) && !(await page.visible('#overlay-pause-challenges')), `${label} : Reprendre referme la pause`);
 
@@ -3134,6 +3242,14 @@ async function challengesScenario(page, url, size) {
   await checkTexts(page, `${label} : fin de partie avec la ligne des défis`);
   await shot('8-fin');
   await page.eval(`window.__game.liveBoost(null)`);
+
+  // Butin de nombreux coffres : tout tient dans l'écran.
+  await page.click('#btn-menu');
+  await page.click('#btn-challenges');
+  await checkLoot(page, label, 'de 3 coffres', WORST_LOOT.slice(0, 3), 3);
+  await checkLoot(page, label, 'de 20 coffres', TWENTY_LOOT, new Set(TWENTY_LOOT.map((r) => r.type + (r.category ?? '') + (r.id ?? ''))).size);
+  await checkLoot(page, label, 'le plus varié', WORST_LOOT, 28);
+  await page.click('#btn-challenges-back');
 }
 
 /** Valeur de l'option `--nom=` (vide si absente). */

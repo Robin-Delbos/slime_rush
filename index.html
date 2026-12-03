@@ -336,8 +336,17 @@
           <button id="btn-fullscreen-pause" class="btn btn-small btn-toggle hidden" aria-pressed="false">Plein écran : non</button>
           <button id="btn-pause-challenges" class="btn btn-small">{trophy} Défis</button>
         </div>
-        <button id="btn-quit" class="btn btn-alt">Quitter la partie</button>
+        <button id="btn-quit" class="btn btn-danger">Quitter la partie</button>
         <p class="hint">En quittant, vous conservez l'or gagné pendant cette partie.</p>
+        <!-- Confirmation : elle remplace la pause, et son bouton « Quitter » n'est pas à la place du bouton ci-dessus. -->
+        <div id="quit-confirm" role="alertdialog" aria-labelledby="quit-title" aria-describedby="quit-text">
+          <h2 id="quit-title">Quitter la partie ?</h2>
+          <p id="quit-text" class="hint">Vous gardez l'or gagné, mais la partie est finie.</p>
+          <div class="quit-buttons">
+            <button id="btn-quit-cancel" class="btn">Continuer</button>
+            <button id="btn-quit-confirm" class="btn btn-danger">Quitter</button>
+          </div>
+        </div>
       </div>
 
       <!-- Défis du jour et de la semaine vus depuis la pause : en lecture seule (voir src/challengesui.ts). -->

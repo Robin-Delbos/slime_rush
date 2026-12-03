@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { countUp, easeOutCubic } from '../src/anim';
-import { ATMOSPHERES, DEFAULT_ATMOSPHERE, atmosphereFor } from '../src/atmosphere';
+import { ATMOSPHERE } from '../src/atmosphere';
+import gameSource from '../src/game.ts?raw';
+import worldSource from '../src/world.ts?raw';
 import { bakeClip, bakePose, fitGeometries } from '../src/bake';
-import { DIFFICULTIES } from '../src/meta';
 import { Player } from '../src/player';
 import { rand, random, resetRandom, seedRandom } from '../src/rng';
 import { formatTime } from '../src/ui';
@@ -126,39 +127,13 @@ describe('Améliorations en partie', () => {
 });
 
 describe('Ambiance du ciel et de la lumière', () => {
-  it('existe pour chaque difficulté', () => {
-    for (const d of DIFFICULTIES) expect(ATMOSPHERES[d.id], d.id).toBeDefined();
-    expect(ATMOSPHERES[DEFAULT_ATMOSPHERE]).toBeDefined();
+  it('une seule ambiance, le « Matin clair » : ciel bleu et lumière blanche', () => {
+    expect(ATMOSPHERE).toEqual({ skyTop: 0x4ea8ff, skyBottom: 0xd2f0ff, fog: 0xd2f0ff, sun: 0xfff6e0, sunIntensity: 2.0, hemiSky: 0xffffff, hemiGround: 0x8ad063, hemiIntensity: 1.2 });
   });
 
-  it('retombe sur l’ambiance normale pour une difficulté inconnue', () => {
-    expect(atmosphereFor('inconnue')).toBe(ATMOSPHERES.normal);
-    expect(atmosphereFor('hard')).toBe(ATMOSPHERES.hard);
-  });
-
-  it('change vraiment d’une difficulté à l’autre', () => {
-    const skies = DIFFICULTIES.map((d) => ATMOSPHERES[d.id].skyBottom);
-    expect(new Set(skies).size).toBe(DIFFICULTIES.length);
-    const suns = DIFFICULTIES.map((d) => ATMOSPHERES[d.id].sun);
-    expect(new Set(suns).size).toBe(DIFFICULTIES.length);
-  });
-
-  it('garde des couleurs valides et un éclairage suffisant pour lire le jeu', () => {
-    for (const [id, a] of Object.entries(ATMOSPHERES)) {
-      for (const color of [a.skyTop, a.skyBottom, a.fog, a.sun, a.hemiSky, a.hemiGround]) {
-        expect(Number.isInteger(color) && color >= 0 && color <= 0xffffff, id).toBe(true);
-      }
-      expect(a.sunIntensity, id).toBeGreaterThanOrEqual(1.5);
-      expect(a.hemiIntensity, id).toBeGreaterThanOrEqual(1);
-    }
-  });
-
-  it('s’assombrit à mesure que la difficulté monte', () => {
-    const brightness = (c: number) => ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255);
-    const tops = DIFFICULTIES.map((d) => brightness(ATMOSPHERES[d.id].skyTop));
-    expect(tops[tops.length - 1]).toBeLessThan(tops[0]);
-    const suns = DIFFICULTIES.map((d) => ATMOSPHERES[d.id].sunIntensity);
-    expect(suns[suns.length - 1]).toBeLessThan(suns[1]);
+  it('ne dépend pas de la difficulté : rien ne la change en cours de jeu', () => {
+    expect(gameSource).not.toMatch(/setAtmosphere/);
+    expect(worldSource).not.toMatch(/atmosphereFor|difficultyId/);
   });
 });
 

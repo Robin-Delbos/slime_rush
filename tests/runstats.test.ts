@@ -74,6 +74,20 @@ describe('RunStats : mesures d\'une partie', () => {
     expect(s.maxHits.dash).toBe(17);
   });
 
+  it('grand souffle : un lancer d\'Explosion qui tue 50 ennemis compte une fois, 49 ou un autre pouvoir non', () => {
+    const s = new RunStats();
+    s.noteCast('blast', 60, 0, 49);
+    expect(s.bigBlasts).toBe(0);
+    s.noteCast('blast', 50, 0, 50);
+    expect(s.bigBlasts).toBe(1);
+    s.noteCast('blast', 90, 0, 90); // un lancer = un exploit, même avec 90 tués
+    expect(s.bigBlasts).toBe(2);
+    s.noteCast('chain', 60, 0, 60);
+    expect(s.bigBlasts).toBe(2);
+    s.reset();
+    expect(s.bigBlasts).toBe(0);
+  });
+
   it('touché : le temps de la 11e blessure borne le temps « sans être touché plus de 10 fois »', () => {
     const s = new RunStats();
     for (let i = 0; i < HURT_LIMIT; i++) s.noteHurt(10 + i);
@@ -166,6 +180,51 @@ describe('Run : attribution des ennemis tués à leur source', () => {
     heal.charge = 1;
     heal.castSpecial(0, 0);
     expect(heal.stats.healed).toBeCloseTo(10, 5); // déjà au maximum : rien de plus
+  });
+
+  describe('grand souffle : 50 ennemis tués d\'un seul lancer d\'Explosion', () => {
+    /** Une partie sans arme, avec `count` slimes groupés autour du point (12, 0). */
+    function crowd(count: number) {
+      const run = makeRun();
+      run.weapons.clear();
+      run.special = specialDef('blast')!;
+      for (let i = 0; i < count; i++) placeEnemy(run.enemies, 12 + (i % 8) * 0.2 - 0.7, Math.floor(i / 8) * 0.2 - 0.7);
+      return run;
+    }
+    const cast = (run: ReturnType<typeof crowd>) => {
+      run.charge = 1;
+      expect(run.castSpecial(12, 0)).toBe(true);
+    };
+
+    it('50 tués comptent un exploit', () => {
+      const run = crowd(50);
+      cast(run);
+      expect(run.stats.bigBlasts).toBe(1);
+    });
+
+    it('49 tués n\'en comptent pas', () => {
+      const run = crowd(49);
+      cast(run);
+      expect(run.stats.bigBlasts).toBe(0);
+    });
+
+    it('50 tués répartis sur deux lancers n\'en comptent pas', () => {
+      const run = crowd(25);
+      cast(run);
+      run.update(1 / 30, STILL);
+      for (let i = 0; i < 25; i++) placeEnemy(run.enemies, 12, 0);
+      cast(run);
+      expect(run.stats.bigBlasts).toBe(0);
+    });
+
+    it('les ennemis déjà tués par une arme ne comptent pas, ni ceux qui survivent', () => {
+      const run = crowd(49);
+      const dead = placeEnemy(run.enemies, 12, 0);
+      run.enemies.hit(dead, 9999, 0, 0, 'rifle'); // mort, pas encore retiré
+      placeEnemy(run.enemies, 12, 0, enemyType('orc')).hp = 1e9; // touché mais debout
+      cast(run);
+      expect(run.stats.bigBlasts).toBe(0);
+    });
   });
 
   it('une nouvelle partie remet les mesures à zéro', () => {

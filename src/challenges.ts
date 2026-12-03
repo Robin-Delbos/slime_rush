@@ -1,7 +1,7 @@
 /**
  * Défis (sans affichage, testable sous Node) : quotidiens et hebdomadaires tirés d'après la date à Paris, permanents en séries
  * de trois paliers, trois défis cachés déduits des badges du niveau 100. Le catalogue (cibles, récompenses) est celui de la
- * spec 030 (annexe 12) ; les mesures viennent de `RunStats` (`src/runstats.ts`) par `makeReport`.
+ * spec 030 (annexe 12), complété par la spec 036 ; les mesures viennent de `RunStats` (`src/runstats.ts`) par `makeReport`.
  *
  * Règles : une partie compte à sa fin (ou quand on la quitte) ; une partie du mode dev ne compte pas ; le tirage d'une période
  * est mémorisé dans la sauvegarde ; la date ne recule jamais ; un défi réussi se récupère à la main, une seule fois. Une
@@ -12,6 +12,7 @@ import { DIFFICULTIES, hasLegend, type SaveData } from './meta';
 import { dayKey, weekKey } from './paris';
 import { makeRng } from './rng';
 import type { Run } from './run';
+import { BIG_BLAST_KILLS } from './runstats';
 import { SPECIALS, specialDef } from './specialData';
 import { WEAPONS, weaponDef } from './weaponData';
 
@@ -33,6 +34,8 @@ export interface RunReport {
   /** Lancers du pouvoir de la partie. */
   casts: number;
   maxHits: Record<string, number>;
+  /** Lancers d'Explosion qui ont tué au moins 50 ennemis (« Grand souffle »). */
+  bigBlasts: number;
   frozen: number;
   healed: number;
   doubleBoss: number;
@@ -62,6 +65,7 @@ export function makeReport(run: Run, ctx: { weapon: string; difficulty: string }
     bossKillsBy: s.bossKillsBy,
     casts: s.casts,
     maxHits: s.maxHits,
+    bigBlasts: s.bigBlasts,
     frozen: s.frozen,
     healed: s.healed,
     doubleBoss: s.doubleBoss,
@@ -163,6 +167,8 @@ const OFFENSIVE = ['blast', 'chain', 'dash', 'beam'];
 const minutes = (r: RunReport): number => r.time / 60;
 /** Une « partie jouée » ne compte qu'à la mort du héros : abandonner depuis la pause serait trop facile. */
 const playedRun = (r: RunReport): number => (r.died ? 1 : 0);
+const bigBlasts = (r: RunReport): number => r.bigBlasts;
+const BIG_BLAST_TEXT = `Tuez ${BIG_BLAST_KILLS} ennemis d'une seule Explosion`;
 
 export const DAILY_TEMPLATES: Template[] = [
   // Arme imposée
@@ -175,6 +181,7 @@ export const DAILY_TEMPLATES: Template[] = [
   { id: 'ds-hits', slot: 'special', mode: 'max', target: 30, subject: 'special', specials: OFFENSIVE, icon: '{burst}', title: "Coup d'éclat", text: (s) => `Touchez 30 ennemis d'un seul lancer avec ${withSpecial(s.special!)}`, measure: (r, s) => r.maxHits[s.special!] ?? 0, reward: () => ({ coins: 400 }) },
   { id: 'ds-frozen', slot: 'special', mode: 'sum', target: 500, subject: 'special', specials: ['freeze'], icon: '{burst}', title: 'Congélateur', text: () => 'Gelez 500 ennemis avec le Gel', measure: (r) => r.frozen, reward: () => ({ coins: 300 }) },
   { id: 'ds-heal', slot: 'special', mode: 'max', target: 1000, subject: 'special', specials: ['regen'], icon: '{heart}', title: 'Infirmier', text: () => 'Récupérez 1 000 PV en une partie avec la Régénération', measure: (r) => r.healed, reward: () => ({ coins: 200 }) },
+  { id: 'ds-bigblast', slot: 'special', mode: 'sum', target: 1, subject: 'special', specials: ['blast'], icon: '{burst}', title: 'Grand souffle', text: () => BIG_BLAST_TEXT, measure: bigBlasts, reward: () => ({ coins: 400 }) },
   // Ouverts
   { id: 'do-kills', slot: 'open', mode: 'max', target: 4000, subject: 'none', icon: '{skull}', title: 'Hécatombe', text: () => `Tuez ${fmt(4000)} ennemis en une partie`, measure: (r) => r.kills, reward: () => ({ coins: 200 }) },
   { id: 'do-window', slot: 'open', mode: 'max', target: 300, subject: 'none', icon: '{burst}', title: 'Déferlante', text: () => 'Tuez 300 ennemis en 2 minutes', measure: (r) => r.bestWindow, reward: () => ({ coins: 300 }) },
@@ -203,6 +210,7 @@ export const WEEKLY_TEMPLATES: Template[] = [
   { id: 'wc-casts', slot: 'cumul', mode: 'sum', target: 150, subject: 'special', icon: '{bolt}', title: 'Pouvoir à volonté', text: (s) => `Lancez ${withSpecial(s.special!)} 150 fois`, measure: (r, s) => (r.special === s.special ? r.casts : 0), reward: () => ({ coins: 1000 }) },
   { id: 'wc-kills', slot: 'cumul', mode: 'sum', target: 20000, subject: 'none', icon: '{skull}', title: 'Exterminateur de la semaine', text: () => `Tuez ${fmt(20000)} ennemis`, measure: (r) => r.kills, reward: () => ({ coins: 1200 }) },
   { id: 'wc-runs', slot: 'cumul', mode: 'sum', target: 10, subject: 'none', icon: '{boots}', title: 'Assidu', text: () => "Jouez 10 parties jusqu'à la défaite", measure: playedRun, reward: () => ({ coins: 1000 }) },
+  { id: 'wc-bigblast', slot: 'cumul', mode: 'sum', target: 5, subject: 'special', specials: ['blast'], icon: '{burst}', title: 'Grand souffle de la semaine', text: () => `${BIG_BLAST_TEXT}, 5 fois`, measure: bigBlasts, reward: () => ({ chests: 1 }) },
   { id: 'wc-level', slot: 'cumul', mode: 'count', threshold: 80, target: 5, subject: 'none', icon: '{star}', title: 'Grimpeur de la semaine', text: () => 'Atteignez le niveau 80 dans 5 parties', measure: (r) => r.level, reward: () => ({ chests: 1 }) },
 ];
 
@@ -377,6 +385,7 @@ function buildSeries(): Series[] {
   list.push(
     { id: 'p-freeze', profile: 'M', tiers: [500, 2500, 10000], mode: 'sum', special: 'freeze', icon: '{burst}', title: 'Pouvoir : Gel', text: (_, n) => `Gelez ${fmt(n)} ennemis avec le Gel`, measure: (r) => r.frozen },
     { id: 'p-regen', profile: 'M', tiers: [1000, 5000, 25000], mode: 'sum', special: 'regen', icon: '{heart}', title: 'Pouvoir : Régénération', text: (_, n) => `Récupérez ${fmt(n)} PV avec la Régénération`, measure: (r) => r.healed },
+    { id: 'p-bigblast', profile: 'M', tiers: [1, 5, 25], mode: 'sum', special: 'blast', icon: '{burst}', title: 'Grand souffle', text: (_, n) => (n === 1 ? BIG_BLAST_TEXT : `${BIG_BLAST_TEXT}, ${n} fois`), measure: bigBlasts },
     { id: 'p-boss', profile: 'C', tiers: [4, 20, 100], mode: 'sum', icon: '{devil}', title: 'Chasseur de boss', text: (_, n) => `Tuez ${fmt(n)} boss`, measure: (r) => r.bossKills },
     { id: 'p-double', profile: 'C', tiers: [2, 10, 50], mode: 'sum', icon: '{crown}', title: 'Double boss', text: (_, n) => `Tuez 2 boss en moins de 30 s, ${n} fois`, measure: (r) => r.doubleBoss },
     { id: 'p-weapons', profile: 'C', tiers: [2, 3, 4], mode: 'distinct', distinct: 'weapons', icon: '{swords}', title: 'Touche-à-tout', text: (_, n) => `Jouez avec ${n} armes différentes`, measure: () => 0 },
@@ -418,6 +427,11 @@ export const HIDDEN_CHALLENGES: HiddenChallenge[] = [
 /** Identifiants des défis cachés atteints (dans l'ordre du catalogue). */
 export function completedHidden(save: SaveData): string[] {
   return HIDDEN_CHALLENGES.filter((h) => h.completed(save)).map((h) => h.id);
+}
+
+/** Défis cachés pas encore accomplis : l'écran en montre autant de tuiles secrètes, sans aucun détail. */
+export function secretsLeft(save: SaveData): number {
+  return HIDDEN_CHALLENGES.length - completedHidden(save).length;
 }
 
 export function hiddenViews(save: SaveData): ChallengeView[] {
@@ -509,6 +523,23 @@ function periodViews(save: SaveData, family: 'daily' | 'weekly', live?: RunRepor
 /** Défis du jour ; avec `live`, la progression de la partie en cours est comptée (rien n'est enregistré). */
 export const dailyViews = (save: SaveData, live?: RunReport): ChallengeView[] => periodViews(save, 'daily', live);
 export const weeklyViews = (save: SaveData, live?: RunReport): ChallengeView[] => periodViews(save, 'weekly', live);
+
+/**
+ * La liste de l'onglet Permanents, dans l'ordre (spec 037) : les récompenses à récupérer (défis secrets accomplis compris),
+ * les défis en cours, les défis secrets en cours (`null` : une tuile sans détail), les séries terminées et récupérées, puis les
+ * défis secrets récupérés.
+ */
+export function permanentList(save: SaveData): (ChallengeView | null)[] {
+  const secrets = hiddenViews(save);
+  const series = permanentViews(save);
+  return [
+    ...[...secrets, ...series].filter((v) => v.done && !v.claimed),
+    ...series.filter((v) => !v.done),
+    ...Array<null>(secretsLeft(save)).fill(null),
+    ...series.filter((v) => v.claimed),
+    ...secrets.filter((v) => v.claimed),
+  ];
+}
 
 /* ---------- Progression ---------- */
 

@@ -15,6 +15,7 @@ import {
   missingChestWeapons,
   missingCosmetics,
   openChests,
+  recapItems,
   rewardView,
   rollChest,
   rollCoins,
@@ -679,5 +680,53 @@ describe('Probabilités affichées', () => {
     expect(formatChance(0.01)).toBe('1 %');
     expect(CHEST_ODDS_NOTE).toContain('déjà obtenu');
     expect(CHEST_ODDS_NOTE).toContain('pouvoir');
+  });
+});
+
+describe('récapitulatif du butin (spec 036)', () => {
+  const coins = (amount: number) => ({ type: 'coins' as const, amount });
+  const amulet = (id: string) => ({ type: 'amulet' as const, id });
+
+  it('jusqu’à 3 coffres : une tuile par coffre, dans l’ordre, comme avant', () => {
+    const items = recapItems([coins(250), coins(300), amulet('sage')]);
+    expect(items.map((i) => i.title)).toEqual(['250 pièces', '300 pièces', rewardView(amulet('sage')).title]);
+    expect(items.every((i) => i.count === 1)).toBe(true);
+  });
+
+  it('au-delà : les pièces sont totalisées et les amulettes identiques regroupées', () => {
+    const items = recapItems([coins(250), amulet('sage'), coins(5000), amulet('sage'), amulet('stone'), coins(300)]);
+    expect(items.length).toBe(3);
+    const money = items.find((i) => i.reward.type === 'coins')!;
+    expect(money.reward).toEqual(coins(5550));
+    expect(money.title).toBe('5550 pièces');
+    expect(money.label).toBe('Pièces');
+    expect(money.count).toBe(3);
+    expect(items.find((i) => i.reward.type === 'amulet' && i.reward.id === 'sage')!.count).toBe(2);
+    expect(items.find((i) => i.reward.type === 'amulet' && i.reward.id === 'stone')!.count).toBe(1);
+  });
+
+  it('les plus rares en premier ; beaucoup de petites pièces ne deviennent pas un jackpot', () => {
+    const items = recapItems([coins(200), coins(200), coins(200), coins(200), ...Array.from({ length: 30 }, () => coins(900)), amulet('sage'), { type: 'character', id: 'pirate' }, { type: 'weapon', id: 'mines' }]);
+    expect(items.map((i) => i.reward.type)).toEqual(['weapon', 'character', 'amulet', 'coins']);
+    expect(items[3].tier).toBe('common');
+    expect(recapItems([coins(200), coins(200), coins(200), coins(4000)])[0].tier).toBe('legendary');
+  });
+
+  it('une apparence dit sa catégorie : des noms reviennent d’une catégorie à l’autre', () => {
+    const rainbow = (category: 'projectile' | 'trail' | 'dust') => ({ type: 'cosmetic' as const, category, id: 'rainbow' });
+    const items = recapItems([rainbow('projectile'), rainbow('trail'), rainbow('dust'), coins(200)]);
+    expect(items.filter((i) => i.reward.type === 'cosmetic').map((i) => i.label)).toEqual(['Projectiles', 'Traînées', 'Poussière']);
+  });
+
+  it('rien n’est perdu : sur 100 coffres tirés, chaque contenu est compté et le total des pièces est juste', () => {
+    const save = defaultSave();
+    save.gold = 1_000_000;
+    const rewards = Array.from({ length: 100 }, () => openChests(save, 1, random)![0]);
+    const items = recapItems(rewards);
+    expect(items.reduce((sum, i) => sum + i.count, 0)).toBe(100);
+    const total = rewards.reduce((sum, r) => sum + (r.type === 'coins' ? r.amount : 0), 0);
+    expect(items.reduce((sum, i) => sum + (i.reward.type === 'coins' ? i.reward.amount : 0), 0)).toBe(total);
+    // Pire cas : une tuile par objet exclusif, par apparence et par amulette, plus les pièces.
+    expect(items.length).toBeLessThanOrEqual(28);
   });
 });

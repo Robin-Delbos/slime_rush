@@ -64,6 +64,8 @@ export interface SpecialCast {
   hits: number;
   /** PV réellement rendus au héros (Régénération). Pour les défis. */
   healed: number;
+  /** Ennemis tués sur le coup (Explosion seulement). Pour les défis. */
+  kills?: number;
 }
 
 /** Direction (vecteur unitaire) de (player) vers (x, z) ; devant le héros s'il est exactement dessus. */
@@ -155,6 +157,7 @@ export class Dash {
 function blast(player: Player, enemies: Enemies, x: number, z: number): SpecialCast {
   const damage = player.stats.damage * SPECIAL_DAMAGE;
   let hits = 0;
+  let kills = 0;
   // Copie de la liste : les callbacks de hit ne doivent pas perturber le parcours.
   for (const e of [...enemies.list]) {
     const dx = e.x - x;
@@ -163,10 +166,13 @@ function blast(player: Player, enemies: Enemies, x: number, z: number): SpecialC
     if (d > SPECIAL_RADIUS + e.radius) continue;
     // Recul vers l'extérieur de l'explosion, plus fort que celui d'un tir.
     const push = d > 0.001 ? 4 / d : 0;
+    // Un ennemi déjà mort (tué par une arme, pas encore retiré) ne compte pas pour l'Explosion.
+    const alive = e.hp > 0;
     enemies.hit(e, damage, dx * push, dz * push, 'blast');
+    if (alive && e.hp <= 0) kills++;
     hits++;
   }
-  return { id: 'blast', x, z, radius: SPECIAL_RADIUS, fromX: player.x, fromZ: player.z, points: [], hits, healed: 0 };
+  return { id: 'blast', x, z, radius: SPECIAL_RADIUS, fromX: player.x, fromZ: player.z, points: [], hits, healed: 0, kills };
 }
 
 /** Foudre en chaîne : frappe l'ennemi le plus proche du point, puis saute d'ennemi en ennemi sans jamais frapper deux fois le même. */

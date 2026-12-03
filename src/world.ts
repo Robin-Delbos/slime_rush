@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { atmosphereFor } from './atmosphere';
+import { ATMOSPHERE } from './atmosphere';
 import { groundCellColor, groundTint, outsideShade } from './decor';
 import { DecorScene } from './decorscene';
 import type { Quality } from './quality';
@@ -51,7 +51,6 @@ export class World {
 
   private sun = new THREE.DirectionalLight(0xfff2d6, 2.0);
   private hemi = new THREE.HemisphereLight(0xffffff, 0x7ccf5a, 1.2);
-  private sky: THREE.CanvasTexture | null = null;
   private portrait = false;
   private mode: CameraMode = 'menu';
   /** Cadrage d'aperçu du héros (écran des héros de la collection), ou null. */
@@ -91,7 +90,7 @@ export class World {
 
     this.scene.fog = new THREE.Fog(0xffffff, 35, 80);
     this.scene.add(this.hemi);
-    this.setAtmosphere('normal');
+    this.applyAtmosphere();
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
@@ -119,9 +118,9 @@ export class World {
     this.follow(0, 0, 1);
   }
 
-  /** Applique l'ambiance (ciel en dégradé, brume, lumières) liée à une difficulté. */
-  setAtmosphere(difficultyId: string): void {
-    const a = atmosphereFor(difficultyId);
+  /** Applique l'ambiance (ciel en dégradé, brume, lumières), la même pour toutes les parties. */
+  private applyAtmosphere(): void {
+    const a = ATMOSPHERE;
     const c = document.createElement('canvas');
     c.width = 2;
     c.height = 256;
@@ -133,8 +132,6 @@ export class World {
     ctx.fillRect(0, 0, 2, 256);
     const texture = new THREE.CanvasTexture(c);
     texture.colorSpace = THREE.SRGBColorSpace;
-    this.sky?.dispose();
-    this.sky = texture;
     this.scene.background = texture;
 
     (this.scene.fog as THREE.Fog).color.setHex(a.fog);

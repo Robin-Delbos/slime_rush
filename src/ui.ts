@@ -4,7 +4,7 @@ import { countUp } from './anim';
 import { icon as drawIcon, splitIcons } from './icons';
 import { ChallengesUi } from './challengesui';
 import type { ChallengeView, ClaimResult, ClaimTab, RunReport } from './challenges';
-import { CHEST_BUNDLE, CHEST_ODDS_NOTE, chestOddsTable, formatChance, rewardView, type ChestPrices, type ChestReward, type ChestTier } from './chests';
+import { CHEST_BUNDLE, CHEST_ODDS_NOTE, RECAP_GROUP_ABOVE, chestOddsTable, formatChance, recapItems, rewardView, type ChestPrices, type ChestReward, type ChestTier } from './chests';
 import { REVEAL_TIMING, RevealFlow } from './reveal';
 import { CATEGORIES, CATEGORY_HELP, CATEGORY_LABELS, CATEGORY_WEAPONS, COSMETICS, type CosmeticCategory } from './cosmetics';
 import { WEAPON_PREFIX } from './upgrades';
@@ -155,6 +155,9 @@ export interface GameOverInfo {
 }
 
 /** Toute l'interface HTML posée par-dessus le canvas 3D : HUD, menu, boutique, écrans de partie. */
+/** Au-delà de ce nombre de tuiles, le récapitulatif du butin passe en tuiles très serrées. */
+const RECAP_DENSE_ABOVE = 14;
+
 export class Ui {
   private hud = el('hud');
   private xpFill = el('xp-fill');
@@ -228,7 +231,10 @@ export class Ui {
     el('chest-preview').innerHTML = CHEST_ART;
     el('btn-pause').addEventListener('click', () => handlers.onPause());
     el('btn-resume').addEventListener('click', () => handlers.onResume());
-    el('btn-quit').addEventListener('click', () => handlers.onQuit());
+    // Quitter demande confirmation : un toucher accidentel ne doit pas mettre fin à la partie.
+    el('btn-quit').addEventListener('click', () => this.openQuitConfirm());
+    el('btn-quit-cancel').addEventListener('click', () => this.closeQuitConfirm());
+    el('btn-quit-confirm').addEventListener('click', () => handlers.onQuit());
     el('btn-shop-back').addEventListener('click', () => {
       handlers.onNavigate();
       this.shop.classList.add('hidden');
@@ -934,7 +940,7 @@ private clearChestTimers(): void {
   private startReveal(rewards: ChestReward[], free = false): void {
     this.revealFree = free;
     this.clearChestTimers();
-    this.reveal.classList.remove('quake', 'rumbling');
+    this.reveal.classList.remove('quake', 'rumbling', 'recap-many');
     el('reveal-fx').replaceChildren();
     this.revealRewards = rewards;
     this.revealFlow = new RevealFlow(rewards.length);
@@ -1111,20 +1117,44 @@ private clearChestTimers(): void {
     delete this.reveal.dataset.tier;
     el('reveal-count').textContent = '';
     el('reveal-hint').textContent = '';
-    const recap = make('div', 'reveal-recap');
-    recap.append(make('h2', 'reveal-recap-title', 'Butin'));
-    const grid = make('div', 'reveal-grid');
-    for (const reward of this.revealRewards) {
-      const view = rewardView(reward);
-      const mini = make('div', `reveal-mini ${view.tier}`);
-      mini.append(iconElement('reveal-mini-icon', view.icon), make('span', 'reveal-mini-title', view.title), make('span', 'reveal-mini-sub', view.label));
-      grid.append(mini);
-    }
-    recap.append(grid);
-    this.revealStage.replaceChildren(recap);
+    this.revealStage.replaceChildren(this.recapNode(this.revealRewards));
     this.handlers.onChestSound('recap');
     this.confetti('rare');
     this.showRevealActions();
+  }
+
+  /** Le récapitulatif : une tuile par coffre, ou (au-delà de trois) les contenus regroupés, en tuiles plus petites. */
+  private recapNode(rewards: ChestReward[]): HTMLElement {
+    const many = rewards.length > RECAP_GROUP_ABOVE;
+    const items = recapItems(rewards);
+    const recap = make('div', many ? 'reveal-recap many' : 'reveal-recap');
+    // Beaucoup de tuiles différentes : encore plus serrées.
+    if (items.length > RECAP_DENSE_ABOVE) recap.classList.add('dense');
+    this.reveal.classList.toggle('recap-many', many);
+    const head = make('div', 'reveal-recap-head');
+    head.append(make('h2', 'reveal-recap-title', 'Butin'));
+    if (many) head.append(make('p', 'reveal-recap-count', `${rewards.length} coffres`));
+    const grid = make('div', 'reveal-grid');
+    for (const item of items) {
+      const mini = make('div', `reveal-mini ${item.tier} kind-${item.reward.type}`);
+      mini.append(iconElement('reveal-mini-icon', item.icon), make('span', 'reveal-mini-title', item.title), make('span', 'reveal-mini-sub', item.label));
+      // Les pièces affichent déjà leur total.
+      if (item.count > 1 && item.reward.type !== 'coins') mini.append(make('span', 'reveal-mini-count', `×${item.count}`));
+      grid.append(mini);
+    }
+    recap.append(head, grid);
+    return recap;
+  }
+
+  /** `?debug` : montre directement le récapitulatif des contenus donnés (mise en page des tests, rien n'est gagné). */
+  debugRecap(rewards: ChestReward[]): void {
+    this.clearChestTimers();
+    this.revealFree = true;
+    this.revealRewards = rewards;
+    this.revealFlow = new RevealFlow(rewards.length);
+    this.revealFlow.phase = 'recap';
+    this.reveal.classList.remove('hidden');
+    this.showRecap();
   }
 
   /** Boutons de fin : en ouvrir d'autres (avec le prix), ou terminer. */
@@ -1142,7 +1172,7 @@ private clearChestTimers(): void {
 
   private closeReveal(): void {
     this.clearChestTimers();
-    this.reveal.classList.remove('quake', 'rumbling');
+    this.reveal.classList.remove('quake', 'rumbling', 'recap-many');
     el('reveal-fx').replaceChildren();
     this.revealFlow = null;
     this.reveal.classList.add('hidden');
@@ -1215,7 +1245,25 @@ private clearChestTimers(): void {
     this.specialHint.textContent = def.aim === 'none' ? 'Touchez pour déclencher' : 'Touchez la zone à frapper';
   }
 
+  /** La confirmation « Quitter la partie ? » est affichée à la place de la pause. */
+  get quitConfirmOpen(): boolean {
+    return this.pause.classList.contains('confirming');
+  }
+
+  private openQuitConfirm(): void {
+    this.handlers.onNavigate();
+    this.pause.classList.add('confirming');
+  }
+
+  closeQuitConfirm(): void {
+    if (!this.quitConfirmOpen) return;
+    this.handlers.onNavigate();
+    this.pause.classList.remove('confirming');
+  }
+
   setPaused(paused: boolean): void {
+    // La confirmation est oubliée dès qu'on sort de la pause (et la pause se rouvre toujours sur son écran normal).
+    this.pause.classList.remove('confirming');
     this.pause.classList.toggle('hidden', !paused);
     if (!paused) this.challengesUi.closePause();
   }

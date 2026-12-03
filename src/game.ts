@@ -17,7 +17,7 @@ import {
   weeklyViews,
   type RunReport,
 } from './challenges';
-import { CHEST_PRICES, openChests, type ChestPrices } from './chests';
+import { CHEST_PRICES, openChests, type ChestPrices, type ChestReward } from './chests';
 import { cosmeticColor } from './cosmetics';
 import { Effects } from './effects';
 import { MusicPlayer } from './music';
@@ -153,7 +153,6 @@ export class Game {
     this.music.setMuted(this.musicSilenced());
     this.sfx.onUnlock = () => this.music.resume();
     this.music.setTrack('menu');
-    this.world.setAtmosphere(this.save.difficulty);
 
     this.ui = new Ui(this.save, {
       onPlay: () => {
@@ -191,7 +190,6 @@ export class Game {
       onSelectDifficulty: (id) => {
         this.sfx.unlock();
         this.sfx.play(chooseDifficulty(this.save, id) ? 'click' : 'deny');
-        this.world.setAtmosphere(this.save.difficulty);
         this.commit();
       },
       onOpenChests: (count) => {
@@ -281,7 +279,6 @@ export class Game {
         // Le réglage du son appartient à cet appareil : il n'est pas remplacé par celui de la sauvegarde importée.
         Object.assign(this.save, data, { muted: this.save.muted, music: this.save.music });
         this.sfx.play('buy');
-        this.world.setAtmosphere(this.save.difficulty);
         this.commit();
         this.applyCharacter();
       },
@@ -608,6 +605,11 @@ export class Game {
 
   /** Met la partie en pause, ou la reprend. Sans effet hors d'une partie en cours. */
   private togglePause(): void {
+    // Échap ou P pendant « Quitter la partie ? » : retour à l'écran de pause, la partie reste arrêtée.
+    if (this.state === 'paused' && this.ui.quitConfirmOpen) {
+      this.ui.closeQuitConfirm();
+      return;
+    }
     if (this.state === 'playing') {
       this.state = 'paused';
       this.input.release();
@@ -1027,6 +1029,10 @@ export class Game {
         const done = applyReport(this.save, { ...base, ...patch, customStart: false });
         this.commit();
         return done.map((v) => v.id);
+      },
+      /** Montre le récapitulatif du butin pour les contenus donnés, sans rien gagner (mise en page). */
+      showLoot: (rewards: ChestReward[]) => {
+        this.ui.debugRecap(rewards);
       },
       /** Raccourcit (ou remet au rythme réel avec `false`) les minuteries des coffres et de la notification des défis. */
       fastAnimations: (on = true) => {
